@@ -13,7 +13,9 @@ os.environ["IPFIX_PORT"] = "0"
 os.environ["TZSP_PORT"] = "0"
 os.environ["ROS_URL"] = ""
 os.environ["ADMIN_PASSWORD"] = ""
-for _k in ("BM7_DB", "HAGEZI_DB", "UT1_DB"):  # 不在 CI 里下载第三方规则库
+os.environ["ROSDPI_NO_JOBS"] = "1"  # API / 迁移测试不运行后台调度
+for _k in ("BM7_DB", "HAGEZI_DB", "UT1_DB", "ASN_DB", "OUI_DB", "CHINA_DB", "IPLIST_DB", "SHARE_ENABLED"):
+    # lifespan 还会启动下载任务；全部关闭，避免数据库测试受外网超时影响。
     os.environ[_k] = "false"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
