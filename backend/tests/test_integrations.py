@@ -1,4 +1,5 @@
 import gzip
+import ssl
 import time
 
 import httpx
@@ -19,7 +20,7 @@ def _engine():
 
 def _fake_get(responses):
     """把 httpx.get 换成按 URL 路径返回固定 JSON 的假实现（每次调用取列表里的下一个）"""
-    def get(url, params=None, headers=None, timeout=None):
+    def get(url, params=None, headers=None, timeout=None, verify=True):
         path = httpx.URL(url).path
         body = responses[path].pop(0) if isinstance(responses[path], list) else responses[path]
         return httpx.Response(200, json=body, request=httpx.Request("GET", url))
@@ -166,3 +167,37 @@ def test_localdns_querylog_same_millisecond_not_skipped(monkeypatch):
         r = e.add_flow(dict(src="192.168.8.31", dst="203.0.113.16", sport=1, dport=443, proto=6, bytes=10), time.time())
     assert r[1] == "netease_music"
     assert ld.status()["enabled"] and e.stats["dns_mosdns"] == 3
+
+
+def test_repeated_polls_do_not_reload_certificate_store(monkeypatch):
+    """Keep real HTTPX client construction, replacing only network I/O."""
+    integrations._poll_ssl_context.cache_clear()
+    contexts = []
+    create_context = ssl.create_default_context
+
+    def counted_context(*args, **kwargs):
+        ctx = create_context(*args, **kwargs)
+        contexts.append(ctx)
+        return ctx
+
+    def respond(transport, request):
+        return httpx.Response(200, json={"version": "test", "connections": [], "logs": []})
+
+    monkeypatch.setattr(ssl, "create_default_context", counted_context)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    pollers = [integrations.SingboxPoller(None), integrations.MosdnsPoller(None),
+               integrations.LocalDnsPoller(None)]
+    pollers[0].configure("http://127.0.0.1:9090", "")
+    for poller in pollers[1:]:
+        poller.configure("http://127.0.0.1:9099")
+    for poller in pollers:
+        poller.poll()
+        assert poller.ok, poller.error
+    warmed = len(contexts)
+    for _ in range(3):
+        for poller in pollers:
+            poller.poll()
+            assert poller.ok, poller.error
+    assert len(contexts) == warmed
+    assert warmed == 1
+    assert all(ctx.check_hostname and ctx.verify_mode == ssl.CERT_REQUIRED for ctx in contexts)

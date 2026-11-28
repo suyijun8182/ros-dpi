@@ -29,6 +29,7 @@ import urllib.parse
 from array import array
 from bisect import bisect_left
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -149,7 +150,7 @@ class _HashTable:
         self.keys, self.vals, self.apps = array("Q"), array("H"), []
 
     @classmethod
-    def build(cls, lists: list[tuple[str, list[str]]]) -> "_HashTable":
+    def build(cls, lists: Iterable[tuple[str, Iterable[str]]]) -> "_HashTable":
         """lists 按优先级排列：[(应用, [域名…])]；同一域名取最靠前的"""
         t = cls()
         idx = {}
@@ -308,12 +309,12 @@ class Lists:
 
     # ---------- 加载 ----------
     @staticmethod
-    def _read(path: str) -> list[str]:
+    def _read(path: str) -> Iterator[str]:
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
-                return f.read().splitlines()
+                yield from f
         except OSError:
-            return []
+            return
 
     def _load_bm7(self):
         suffix, full, ips = {}, {}, _Ranges()
@@ -344,16 +345,15 @@ class Lists:
                 continue
             yield p[0].upper(), p[1].lower().strip(".")
 
-    def _cat_domains(self, path: str) -> list[str]:
-        doms = []
+    def _cat_domains(self, path: str) -> Iterator[str]:
         for line in self._read(path):
             s = line.strip().lower().lstrip("*.").strip(".")
             if s and not s.startswith("#") and _is_domain(s):
-                doms.append(s)
-        return doms
+                yield s
 
-    def _load_cat(self, sid: str) -> list[tuple[str, list[str]]]:
-        return [(app, self._cat_domains(os.path.join(self._dir(sid), f"{name}.txt"))) for name, app in self._spec(sid)]
+    def _load_cat(self, sid: str) -> Iterator[tuple[str, Iterator[str]]]:
+        for name, app in self._spec(sid):
+            yield app, self._cat_domains(os.path.join(self._dir(sid), f"{name}.txt"))
 
     def _stamp(self, sid: str) -> int:
         try:
@@ -370,16 +370,26 @@ class Lists:
                 state["bm7"] = {"count": n, "apps": apps, "updated": self._stamp("bm7")}
         else:
             ips.build()
-        cat_lists = []
-        for sid in ("hagezi", "ut1"):   # 先 Hagezi 后 UT1：同一域名 Hagezi 优先
-            if not _enabled(sid):
-                continue
-            lists = self._load_cat(sid)
-            n = sum(len(d) for _a, d in lists)
+        counts = Counter()
+
+        def counted(sid, domains):
+            n = 0
+            for domain in domains:
+                n += 1
+                yield domain
+            counts[sid] += n
+
+        def category_lists():
+            # 先 Hagezi 后 UT1；边读边哈希，不同时保留整份域名字符串和哈希中间表。
+            for sid in ("hagezi", "ut1"):
+                if _enabled(sid):
+                    for app, domains in self._load_cat(sid):
+                        yield app, counted(sid, domains)
+
+        cat = _HashTable.build(category_lists())
+        for sid, n in counts.items():
             if n:
-                cat_lists += lists
                 state[sid] = {"count": n, "updated": self._stamp(sid)}
-        cat = _HashTable.build(cat_lists)
         with self.lock:
             for sid, st in state.items():
                 st["error"] = self.state.get(sid, {}).get("error", "")
@@ -496,7 +506,7 @@ class Lists:
                             pass
             else:
                 path = os.path.join(self._dir(sid), f"{a['list']}.txt")
-                doms, ips = self._cat_domains(path), []
+                doms, ips = list(self._cat_domains(path)), []
             if not os.path.exists(path):
                 continue
             app, app_share, cat, cat_share, n = _vote(classifier, self.category, doms, ips)

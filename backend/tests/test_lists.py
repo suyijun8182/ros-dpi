@@ -1,4 +1,6 @@
 """debug12：第三方规则库 blackmatrix7（应用级）、Hagezi / UT1（分类级）的识别顺序与权重。"""
+import tracemalloc
+
 import pytest
 
 from app.classify import Classifier
@@ -107,3 +109,29 @@ def test_map_targets_exist():
     missing = sorted({a for a in m["owner"].values() if a not in full.apps})
     assert missing == []
     assert all(a["category"] in c.categories for a in m["apps"].values())
+
+
+def test_category_reload_memory_budget(tmp_path, monkeypatch):
+    """Reload must not retain every domain string beside both hash tables."""
+    count = 50_000
+    folder = tmp_path / "lists" / "hagezi"
+    folder.mkdir(parents=True)
+    with (folder / "sample.txt").open("w", encoding="utf-8") as f:
+        for i in range(count):
+            f.write(f"host-{i:08d}.category.example\n")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(L, "_enabled", lambda sid: sid == "hagezi")
+    monkeypatch.setattr(L, "HAGEZI", [("sample", "sample_app")])
+    source = L.Lists()
+    source.load()
+    tracemalloc.start()
+    try:
+        source.load()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(source.cat) == count
+    assert source.state["hagezi"]["count"] == count
+    assert source.category("host-00000042.category.example") == "sample_app"
+    # Allow 100 bytes/domain plus 1 MiB overhead for packed hashes and sorting.
+    assert peak < count * 100 + 1024 * 1024, f"reload peak: {peak:,} bytes"

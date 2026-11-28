@@ -12,6 +12,7 @@
 import ipaddress
 import re
 import time
+from functools import lru_cache
 from urllib.parse import urlparse
 
 import httpx
@@ -21,6 +22,11 @@ from app.config import get_settings
 KEYS = ("singbox_url", "singbox_secret", "proxy_ips", "mosdns_url", "adguard_url", "adguard_username",
         "adguard_password", "localdns_url")
 
+
+@lru_cache(maxsize=1)
+def _poll_ssl_context():
+    """复用信任库，避免每 5 秒轮询都重载证书；保留 HTTPX 默认验证和环境配置。"""
+    return httpx.create_ssl_context()
 
 
 def _no_userinfo(url: str) -> str:
@@ -97,7 +103,7 @@ class SingboxPoller:
 
     def _get(self, path: str):
         headers = {"Authorization": f"Bearer {self.secret}"} if self.secret else {}
-        r = httpx.get(self.url + path, headers=headers, timeout=8.0)
+        r = httpx.get(self.url + path, headers=headers, timeout=8.0, verify=_poll_ssl_context())
         r.raise_for_status()
         return r.json()
 
@@ -171,7 +177,8 @@ class MosdnsPoller:
         if not self.enabled:
             return
         try:
-            r = httpx.get(f"{self.url}/api/v2/audit/logs", params={"limit": self.PAGE, "page": 1}, timeout=8.0)
+            r = httpx.get(f"{self.url}/api/v2/audit/logs", params={"limit": self.PAGE, "page": 1},
+                          timeout=8.0, verify=_poll_ssl_context())
             r.raise_for_status()
             logs = (r.json() or {}).get("logs") or []
         except Exception as e:  # noqa: BLE001
@@ -236,7 +243,8 @@ class LocalDnsPoller(MosdnsPoller):
         if not self.enabled:
             return
         try:
-            r = httpx.get(f"{self.url}/api/v1/querylog/entries", params={"page": 1, "limit": self.PAGE}, timeout=8.0)
+            r = httpx.get(f"{self.url}/api/v1/querylog/entries", params={"page": 1, "limit": self.PAGE},
+                          timeout=8.0, verify=_poll_ssl_context())
             r.raise_for_status()
             logs = (r.json() or {}).get("logs") or []
         except Exception as e:  # noqa: BLE001
