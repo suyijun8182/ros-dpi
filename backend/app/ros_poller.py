@@ -56,6 +56,7 @@ class RosPoller:
         self.ok = False
         self.error = ""
         self.last_poll = 0
+        self.last_success = 0
         self.identity = ""
         self.resource: dict = {}
         self.interfaces: list[dict] = []
@@ -179,6 +180,7 @@ class RosPoller:
                 self.resource = resource if isinstance(resource, dict) else {}
                 self.ok, self.error = True, ""
                 self.last_poll = int(time.time())
+                self.last_success = self.last_poll
         except Exception as e:  # noqa: BLE001
             with self._lock:
                 if generation != self._generation:
@@ -420,7 +422,7 @@ class RosPoller:
         r = self.resource if isinstance(self.resource, dict) else {}
         return {
             "enabled": self.enabled, "source": self.source, "ok": self.ok, "error": self.error, "last_poll": self.last_poll,
-            "identity": self.identity, "version": r.get("version"), "board": r.get("board-name"),
+            "last_success": self.last_success, "identity": self.identity, "version": r.get("version"), "board": r.get("board-name"),
             "uptime": r.get("uptime"), "cpu_load": _int(r.get("cpu-load")),
             "mem_total": _int(r.get("total-memory")), "mem_free": _int(r.get("free-memory")),
             "wan_interface": self.wan_name,

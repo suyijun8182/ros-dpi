@@ -2,6 +2,8 @@ export default {
   app: { title: 'ROS-DPI', subtitle: '流量与应用审计' },
   shell: { toggleMenu: '展开 / 收起菜单', menu: '主菜单', hostDetail: '终端详情', appDetail: '应用详情' },
   sites: {
+    diag: { sources: '查看采集来源', unconfigured: '未配置', pending: '等待首次轮询', connected: '连接正常', failed: '轮询失败',
+      lastSuccess: '上次成功于{time}', waiting: '尚未收到包', receiving: '近期有收包', quiet: '近期无收包', noRecords: '近 3 分钟无流记录' },
     switch: '切换站点', all: '全部站点', offline: '离线', current: '站点：{name}',
     perSiteHint: '多站点时，RouterOS API、LAN / WAN、采集状态和接入向导都是当前站点（顶部切换）的',
     allTitle: '全部站点', allLead: '每个站点各算各的，不相加；点卡片进入该站点', open: '进入站点 {name}',
@@ -113,7 +115,11 @@ export default {
   flow: {
     entryHint: '根据端口推测的站点入口，不是实际访问 URL；不含请求路径或参数。',
     urlLimit: '链接仅为按 80 / 443 端口推测的站点入口。当前采集不含 HTTP / WS 请求路径，HTTPS / WSS 路径与参数受加密保护；完整访问审计需结合应用或代理访问日志。',
-    tab: { live: '实时连接', dest: '访问目标排行', proxy: '代理分流' },
+    tab: { live: '实时连接', dest: '访问目标排行', proxy: '代理分流', requests: '请求路径' },
+    requests: { related: '查询同期请求', hint: '这里显示应用或代理日志记录的请求。按连接查询时，使用客户端 IP、远端主机和时间范围筛选。',
+      client: '客户端 IP', hostname: '目标主机', source: '日志源标识', clear: '清除筛选', import: '导入日志',
+      importTo: '向「{site}」导入请求日志', limit: '每个 UTF-8 JSONL 文件最多 1 MiB、2000 行。重复导入请使用同一日志源标识。',
+      receipt: '已处理 {n} 条请求，重复记录自动跳过。', empty: '当前站点和时间范围内没有符合条件的请求日志。' },
     country: '国家/地区', mapFail: '地图加载失败', home: '本地', unknownNote: '无法定位：这些域名没有经过本机的 DNS 解析（例如走代理、远端解析或用加密 DNS），查不到 IP，也就查不到国家。', countries: '国家 / 地区分布', countriesHint: '按下面排行里的目标汇总；域名按它解析到的 IP 查。点一项只看该国家', unknownCountry: '无法定位',
     pxOff: '没有接入 sing-box，看不到代理分流。', pxGo: '去 系统设置 → 外部数据源 配置 Clash API',
     pxGroups: '策略组', pxGroup: '策略组', pxNode: '出口节点', pxNodes: '{n} 个节点', pxApps: '主要应用', pxConns: '连接数',
@@ -129,6 +135,8 @@ export default {
     destSearch: '搜索域名或 IP，回车', dest: '访问目标', mainApp: '主要应用', subdomains: '{n} 个子域名',
   },
   rules: {
+    appliesTo: '生效范围：{scope}',
+    siteScope: '生效站点', anyScope: '全部范围', globalScope: '全局规则',
     searchPattern: '搜索域名、IP 段或端口', searchTarget: '搜索应用名称或 ID',
     pageInfo: '第 {page} / {pages} 页 · 共 {n} 条', pageSize: '每页', prevPage: '上一页', nextPage: '下一页',
     libCount: '规则库共 {n} 个应用', addTitle: '添加规则',
@@ -295,6 +303,7 @@ export default {
     op: {
       info: '登录、改设置、改规则、导出日志等操作都记在这里，密码和密钥不会记录。', action: '操作', detail: '详情', ok: '成功', fail: '失败',
       actions: { login: '登录', setup_admin: '创建管理员', change_password: '修改密码', settings: '修改系统设置', rule_add: '添加识别规则',
+        import_requests: '导入请求日志',
         rule_delete: '删除识别规则', library_update: '更新识别库', rename_host: '终端改名', name_set: '设置名称', name_delete: '删除名称',
         export_logs: '导出访问日志', audit_rule_add: '新建审计规则', audit_rule_edit: '修改审计规则', audit_rule_delete: '删除审计规则',
         notify_channels: '修改通知通道', report_settings: '修改报表推送', person_add: '添加人员', person_edit: '修改人员', person_delete: '删除人员', person_bind: '设备归属', dept_add: '添加部门', dept_edit: '修改部门', dept_delete: '删除部门', host_dtype: '修改终端类型', analysis_settings: '修改分析设置', compliance: '修改日志与留存', control_script: '生成管控命令', user_add: '新建用户', user_edit: '修改用户', user_delete: '删除用户' },

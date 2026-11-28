@@ -369,6 +369,7 @@ async function loadCfg() {
   } catch (e) { cfgErr.value = e.message }
 }
 onMounted(() => {
+  if (route.hash === '#sites') document.getElementById('sites')?.scrollIntoView({ block: 'start' })
   loadSys()
   if (!isAdmin.value) return  // 普通用户看不到系统配置
   loadCfg()

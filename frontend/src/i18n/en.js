@@ -2,6 +2,8 @@ export default {
   app: { title: 'ROS-DPI', subtitle: 'Traffic & app insight' },
   shell: { toggleMenu: 'Toggle menu', menu: 'Main menu', hostDetail: 'Host', appDetail: 'Application' },
   sites: {
+    diag: { sources: 'View collector sources', unconfigured: 'Not configured', pending: 'Awaiting first poll', connected: 'Connected', failed: 'Poll failed',
+      lastSuccess: 'Last success {time}', waiting: 'No packets yet', receiving: 'Receiving packets', quiet: 'No recent packets', noRecords: 'No flow records in the last 3 minutes' },
     switch: 'Switch site', all: 'All sites', offline: 'offline', current: 'Site: {name}',
     perSiteHint: 'With several sites, RouterOS API, LAN / WAN, collector status and the setup guide belong to the current site (switch at the top)',
     allTitle: 'All sites', allLead: 'Each site on its own, never added together; click a card to open that site', open: 'Open site {name}',
@@ -113,7 +115,11 @@ export default {
   flow: {
     entryHint: 'Site entry inferred from the port, not the observed request URL; no path or query.',
     urlLimit: 'Links are site entries inferred from ports 80 / 443. Current collection does not include HTTP / WS request paths; HTTPS / WSS paths and queries are encrypted. Full URL auditing requires application or proxy access logs.',
-    tab: { live: 'Live connections', dest: 'Top destinations', proxy: 'Proxy routing' },
+    tab: { live: 'Live connections', dest: 'Top destinations', proxy: 'Proxy routing', requests: 'Request paths' },
+    requests: { related: 'Find requests in this interval', hint: 'Requests observed by an application or proxy. Connection lookups filter by client IP, remote host and time interval.',
+      client: 'Client IP', hostname: 'Destination host', source: 'Log source ID', clear: 'Clear filters', import: 'Import log',
+      importTo: 'Import request logs into {site}', limit: 'Up to 1 MiB and 2,000 records per UTF-8 JSONL file. Reuse the source ID when importing the same log.',
+      receipt: 'Processed {n} requests. Duplicate records were skipped.', empty: 'No matching requests for this site and time range.' },
     country: 'Country', mapFail: 'The map failed to load', home: 'Local', unknownNote: 'Unlocated: these domains were not resolved through DNS seen here (proxied, resolved remotely or via encrypted DNS), so there is no IP to locate.', countries: 'Countries / regions', countriesHint: 'Summed over the destinations below; domains use the IP they resolved to. Click one to filter', unknownCountry: 'Unlocated',
     pxOff: 'sing-box is not connected, so proxy routing is unavailable.', pxGo: 'Configure its Clash API in Settings → Data sources',
     pxGroups: 'Policy groups', pxGroup: 'Policy group', pxNode: 'Outbound node', pxNodes: '{n} nodes', pxApps: 'Top apps', pxConns: 'Connections',
@@ -129,6 +135,8 @@ export default {
     destSearch: 'Search a domain or IP, press Enter', dest: 'Destination', mainApp: 'Main app', subdomains: '{n} subdomains',
   },
   rules: {
+    appliesTo: 'Applies to {scope}',
+    siteScope: 'Rule scope', anyScope: 'All scopes', globalScope: 'Global rules',
     searchPattern: 'Search domain, IP range or port', searchTarget: 'Search app name or ID',
     pageInfo: 'Page {page} / {pages} · {n} rules', pageSize: 'Per page', prevPage: 'Previous', nextPage: 'Next',
     libCount: '{n} apps in the library', addTitle: 'Add a rule',
@@ -295,6 +303,7 @@ export default {
     op: {
       info: 'Sign-ins, setting and rule changes, log exports and similar actions. Passwords and secrets are never recorded.', action: 'Action', detail: 'Details', ok: 'OK', fail: 'Failed',
       actions: { login: 'Sign in', setup_admin: 'Create admin', change_password: 'Change password', settings: 'Change settings', rule_add: 'Add recognition rule',
+        import_requests: 'Import request logs',
         rule_delete: 'Delete recognition rule', library_update: 'Update library', rename_host: 'Rename host', name_set: 'Set name', name_delete: 'Delete name',
         export_logs: 'Export access log', audit_rule_add: 'Add audit rule', audit_rule_edit: 'Edit audit rule', audit_rule_delete: 'Delete audit rule',
         notify_channels: 'Change channels', report_settings: 'Change report push', person_add: 'Add person', person_edit: 'Edit person', person_delete: 'Delete person', person_bind: 'Assign device', dept_add: 'Add group', dept_edit: 'Edit group', dept_delete: 'Delete group', host_dtype: 'Set device type', analysis_settings: 'Change analysis settings', compliance: 'Change logging & retention', control_script: 'Generate control commands', user_add: 'Add user', user_edit: 'Edit user', user_delete: 'Delete user' },

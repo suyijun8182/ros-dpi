@@ -1,7 +1,7 @@
 """数据表。时间一律存 epoch 秒（BigInteger），分桶起点：分钟/小时按 UTC 对齐，天按配置时区的 0 点。"""
 import secrets
 
-from sqlalchemy import BigInteger, Column, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Column, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 
 from app.database import Base
 
@@ -212,6 +212,24 @@ class AccessLog(Base):
     site = _site_col()
     __table_args__ = (Index("ix_alog_site_ts", "site", "ts_start"), Index("ix_alog_host_ts", "host", "ts_start"), Index("ix_alog_ts", "ts_start"),
                       Index("ix_alog_app_ts", "app", "ts_start"), Index("ix_alog_dest", "dest"))
+
+
+class RequestLog(Base):
+    """代理或应用实际观察到的单次请求，同一站点和来源的重复导入只保留一条。"""
+    __tablename__ = "request_log"
+    site = Column(String(32), ForeignKey("sites.slug", ondelete="CASCADE"), primary_key=True)
+    event_key = Column(String(64), primary_key=True)
+    source = Column(String(64), nullable=False)
+    ts = Column(BigInteger, nullable=False)
+    millis = Column(Integer, nullable=False)
+    client = Column(String(45), nullable=False)
+    hostname = Column(String(253), nullable=False)
+    method = Column(String(32), nullable=False)
+    url = Column(Text, nullable=False)
+    status = Column(Integer, nullable=False)
+    __table_args__ = (Index("ix_request_site_ts", "site", "ts"),
+                      Index("ix_request_client_host_ts", "site", "client", "hostname", "ts"),
+                      Index("ix_request_ts", "ts"))
 
 
 class AuditRule(Base):

@@ -53,7 +53,8 @@ def _status(slug: str) -> dict:
     st = p.status() if p else {"enabled": False, "ok": False, "error": "", "last_poll": 0}
     last_flow = (e.stats.get("last_flow") or 0) if e else 0
     return {"ros_enabled": st["enabled"], "ros_ok": st["ok"], "ros_error": st.get("error") or "",
-            "ros_last_poll": st.get("last_poll") or 0, "identity": st.get("identity") or "",
+            "ros_last_poll": st.get("last_poll") or 0, "ros_last_success": st.get("last_success") or 0,
+            "identity": st.get("identity") or "",
             "last_flow": last_flow, "receiving": bool(last_flow and time.time() - last_flow < 180)}
 
 
@@ -109,9 +110,10 @@ def _validate_all(db):
     owner: dict[str, str] = {}
     for r in rows:
         for ip in split_sources(r.sources):
-            if ip in owner and owner[ip] != r.slug:
-                raise HTTPException(400, f"源 IP {ip} 已经登记在站点「{registry.name(owner[ip]) or owner[ip]}」")
-            owner[ip] = r.slug
+            if ip in owner:
+                raise HTTPException(400, f"源 IP {ip} 已经登记在站点「{owner[ip]}」，与「{r.name}」重复。"
+                                         "如果两台路由器经过同一 NAT 出口，请让各站点保留不同的收包源 IP，平台才能区分。")
+            owner[ip] = f"{r.name} ({r.slug})"
     if len(rows) >= 2:
         missing = [r.name for r in rows if not split_sources(r.sources)]
         if missing:
@@ -225,12 +227,23 @@ def unknown_sources(_: str = Depends(require_admin), db: Session = Depends(get_d
             "seen": sorted(seen, key=lambda x: -x["last_seen"])}
 
 
+def _packet_status(sources: dict, max_age: int, now: float, show_source: bool) -> dict:
+    # UDP 监听会同时更新来源表，取快照后再选最近的收包记录。
+    ip, ts = max(sources.copy().items(), key=lambda item: item[1], default=(None, 0))
+    result = {"last_seen": ts, "recent": bool(ts and now - ts < max_age)}
+    if show_source:
+        result["source_ip"] = ip
+    return result
+
+
 @router.get("/overview")
 def overview(request: Request, user: str = Depends(current_user), db: Session = Depends(get_db)):
     """“全部站点”总览：每个能看的站点一张卡片。各站点的数各算各的，不相加"""
     from app import stats, timeutil
     from app.scoping import set_site
     vis = set(visible_sites(request, user))
+    show_source = request.state.role == "admin"
+    now = time.time()
     t0, t1 = timeutil.range_bounds("today")
     out = []
     for r in _rows(db):
@@ -241,7 +254,10 @@ def overview(request: Request, user: str = Depends(current_user), db: Session = 
         wan = p is not None and p.enabled and p.ok and len(p.samples) >= 2
         rate = p.wan_rate if wan else (e.total_rate if e else (0.0, 0.0))
         apps = stats.top_apps(db, t0, t1, limit=5)
+        counters = e.stats if e else {}
         out.append({**_dict(r), "rate_up": rate[0], "rate_down": rate[1], "rate_source": "wan" if wan else "flow",
+                    "ipfix": _packet_status(counters.get("exporters", {}), 180, now, show_source),
+                    "tzsp": _packet_status(counters.get("tzsp_sources", {}), 600, now, show_source),
                     "today": stats.total(db, t0, t1), "online": stats.online_count(db),
                     "apps": [{"id": a["id"], "name": a["name"], "name_en": a["name_en"], "group": a["group"],
                               "total": a["total"]} for a in apps]})

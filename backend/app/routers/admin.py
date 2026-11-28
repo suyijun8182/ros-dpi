@@ -19,7 +19,7 @@ from app.models import DEFAULT_SITE, CustomRule, Setting, Site
 from app.scoping import set_site, site_of
 from app.sites import registry
 from app.security import current_user
-from app.sitectx import site_ctx, site_engine, site_poller
+from app.sitectx import site_ctx, site_engine, site_poller, visible_sites
 
 # 多站点（0.7.0）：RouterOS / LAN / WAN、采集状态按 ?site= 的站点；识别规则、外部数据源、共享等全局
 router = APIRouter(prefix="/api", tags=["admin"], dependencies=[Depends(current_user), Depends(site_ctx)])
@@ -58,6 +58,7 @@ class RuleIn(RuleApp):
 class ClassifyIn(RuleApp):
     """未识别域名 Top 的「归类」（debug26）：一次可以把多个域名归到同一个应用"""
     patterns: list[str] = Field(min_length=1, max_length=50)
+    site: str | None = Field(None, max_length=32)
 
 
 def _rule_dict(r: CustomRule):
@@ -119,8 +120,10 @@ def rule_reclass_status():
 
 
 @router.get("/rules")
-def list_rules(db: Session = Depends(get_db)):
-    return [_rule_dict(r) for r in db.query(CustomRule).order_by(CustomRule.id.desc())]
+def list_rules(request: Request, user: str = Depends(current_user), db: Session = Depends(get_db)):
+    scopes = ["", *visible_sites(request, user)]  # 旧数据中的空字符串也表示全局规则
+    rules = db.query(CustomRule).filter(CustomRule.site.is_(None) | CustomRule.site.in_(scopes))
+    return [_rule_dict(r) for r in rules.order_by(CustomRule.id.desc())]
 
 
 @router.post("/rules")
@@ -141,13 +144,15 @@ def classify_domains(req: ClassifyIn, request: Request, user: str = Depends(curr
     """把一批未识别域名归到同一个应用（debug26）：同一域名已有规则的改成新应用，保存后只重算这些规则涉及的历史"""
     pats = list(dict.fromkeys(_norm_pattern("domain", p) for p in req.patterns))
     share = _check_app(req)
+    site = _rule_site(db, req.site)
+    scope = CustomRule.site == site if site else (CustomRule.site.is_(None) | (CustomRule.site == ""))
     now = int(time.time())
     changed: list[tuple[str, str | None]] = []   # (pattern, 改之前的应用；新规则为 None)
     for p in pats:
-        r = db.query(CustomRule).filter(CustomRule.kind == "domain", CustomRule.pattern == p).first()
+        r = db.query(CustomRule).filter(CustomRule.kind == "domain", CustomRule.pattern == p, scope).first()
         if r is None:
             db.add(CustomRule(kind="domain", pattern=p, app_id=req.app_id, app_name=req.app_name,
-                              category=req.category, created=now, share=share))
+                              category=req.category, created=now, share=share, site=site))
             changed.append((p, None))
         else:
             if r.app_id != req.app_id:

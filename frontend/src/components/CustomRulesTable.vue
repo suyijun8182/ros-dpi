@@ -2,12 +2,15 @@
 import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { appName } from '../format.js'
+import { siteName, siteState } from '../site.js'
 
 const props = defineProps({ rules: { type: Array, required: true }, apps: { type: Array, required: true }, editable: Boolean })
 const emit = defineEmits(['edit', 'delete'])
 const { t } = useI18n()
 const pattern = shallowRef('')
 const target = shallowRef('')
+const scope = shallowRef('')
+const showScope = computed(() => siteState.multi || props.rules.some(r => r.site))
 const page = shallowRef(1)
 const pageSize = shallowRef(20)
 const appsById = computed(() => new Map(props.apps.map(a => [a.id, a])))
@@ -17,13 +20,14 @@ const filtered = computed(() => {
   const q = target.value.trim().toLowerCase()
   return props.rules.filter(r => {
     const app = appsById.value.get(r.app_id)
-    return r.pattern.toLowerCase().includes(p) &&
+    return (!showScope.value || !scope.value || (r.site || '*') === scope.value) &&
+      r.pattern.toLowerCase().includes(p) &&
       [r.app_id, app?.name, app?.name_en].some(value => (value || '').toLowerCase().includes(q))
   })
 })
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
 const rows = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
-watch([pattern, target, pageSize], () => { page.value = 1 })
+watch([pattern, target, scope, pageSize], () => { page.value = 1 })
 watch(pages, value => { page.value = Math.min(page.value, value) })
 </script>
 
@@ -32,15 +36,23 @@ watch(pages, value => { page.value = Math.min(page.value, value) })
     <div class="panel-b filters">
       <label>{{ t('rules.pattern') }}<input class="input" v-model="pattern" :placeholder="t('rules.searchPattern')" /></label>
       <label>{{ t('rules.target') }}<input class="input" v-model="target" :placeholder="t('rules.searchTarget')" /></label>
+      <label v-if="showScope">{{ t('rules.siteScope') }}
+        <select class="input" v-model="scope">
+          <option value="">{{ t('rules.anyScope') }}</option>
+          <option value="*">{{ t('rules.globalScope') }}</option>
+          <option v-for="s in siteState.list" :key="s.slug" :value="s.slug">{{ s.name }}</option>
+        </select>
+      </label>
     </div>
     <div class="tbl-wrap">
       <table class="tbl">
-        <thead><tr><th>{{ t('rules.kind') }}</th><th>{{ t('rules.pattern') }}</th><th>{{ t('rules.target') }}</th><th /></tr></thead>
+        <thead><tr><th>{{ t('rules.kind') }}</th><th>{{ t('rules.pattern') }}</th><th>{{ t('rules.target') }}</th><th v-if="showScope">{{ t('rules.siteScope') }}</th><th /></tr></thead>
         <tbody>
           <tr v-for="r in rows" :key="r.id">
             <td><span class="tag">{{ t('rules.kinds.' + r.kind) }}</span></td>
             <td class="addr">{{ r.pattern }}</td>
             <td>{{ label(r.app_id) }} <span v-if="r.share" class="pill grey" :title="t('rules.cm.share')">{{ t('rules.cm.shared1') }}</span></td>
+            <td v-if="showScope">{{ r.site ? siteName(r.site) : t('rules.globalScope') }}</td>
             <td class="r acts"><template v-if="editable">
               <button class="btn sm" @click="emit('edit', r)">{{ t('common.edit') }}</button>
               <button class="btn sm danger" @click="emit('delete', r)">{{ t('common.delete') }}</button>

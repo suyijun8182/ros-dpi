@@ -3,6 +3,13 @@
   <Modal :open="open" :title="title" width="640px" @close="$emit('close')">
     <form v-if="open" class="cf" @submit.prevent="save">
       <p class="lead muted small">{{ mode === 'ignore' ? t('rules.cm.ignoreLead') : mode === 'edit' ? t('rules.cm.editLead') : t('rules.cm.lead') }}</p>
+      <p v-if="mode === 'edit' && (siteState.multi || rule.site)">{{ t('rules.appliesTo', { scope: rule.site ? siteName(rule.site) : t('rules.globalScope') }) }}</p>
+      <label v-if="mode === 'classify' && siteState.multi">{{ t('rules.siteScope') }}
+        <select class="input" v-model="ruleSite">
+          <option :value="null">{{ t('rules.globalScope') }}</option>
+          <option v-for="s in siteState.list" :key="s.slug" :value="s.slug">{{ s.name }}</option>
+        </select>
+      </label>
 
       <!-- 匹配范围：每个域名一行；只有一个时带流量和终端数 -->
       <div class="sec">{{ mode === 'edit' ? t('rules.pattern') : t('rules.cm.scope') }}</div>
@@ -75,6 +82,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import http from '../api.js'
+import { siteName, siteState } from '../site.js'
 import { appName, bytes, catName, groupName } from '../format.js'
 import Modal from './Modal.vue'
 
@@ -91,6 +99,7 @@ const appId = ref('')
 const newApp = ref(false)
 const nf = reactive({ app_id: '', app_name: '', category: 'web' })
 const share = ref(false)
+const ruleSite = ref(null)
 const err = ref('')
 const busy = ref(false)
 
@@ -140,6 +149,7 @@ const okText = computed(() => {
 function pick(id) { appId.value = id; q.value = '' }
 
 watch(() => props.open, async open => {
+  ruleSite.value = null
   if (!open) return
   err.value = ''
   q.value = ''
@@ -181,7 +191,7 @@ async function save() {
     }
     const body = { ...(newApp.value ? { ...nf } : { app_id: app.value.id }), share: canShare.value && share.value }
     const r = props.mode === 'edit' ? await http.put(`/rules/${props.rule.id}`, body)
-      : await http.post('/rules/classify', { ...body, patterns: merged.value })
+      : await http.post('/rules/classify', { ...body, site: ruleSite.value, patterns: merged.value })
     emit('saved', t(r.reclass === 'queued' ? 'rules.cm.queued' : 'rules.cm.saved'), r.reclass)
   } catch (e) { err.value = e.message } finally { busy.value = false }
 }

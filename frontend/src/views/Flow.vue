@@ -6,9 +6,10 @@
         <button v-for="k in TABS" :key="k" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="setTab(k)">{{ t('flow.tab.' + k) }}</button>
       </div>
       <span class="sp" />
-      <RangeTabs v-if="tab === 'dest'" />
+      <RangeTabs v-if="tab === 'dest' || (tab === 'requests' && !route.query.start)" />
     </div>
     <div v-if="err" class="err">{{ err }}</div>
+    <RequestLogs v-if="tab === 'requests'" />
 
     <!-- 实时连接 -->
     <div class="panel" v-if="tab === 'live'">
@@ -39,6 +40,7 @@
                 <div class="faint addr small">{{ s.host_ip }}<span v-if="s.host_port">:{{ s.host_port }}</span></div></td>
               <td class="rm"><div class="dn" :title="s.domain || s.remote">{{ s.domain || s.remote }}</div>
                 <a v-if="s.entry" :href="s.entry" target="_blank" rel="noopener noreferrer" class="link small dn" :title="t('flow.entryHint')">{{ s.entry }} ↗</a>
+                <RouterLink v-if="s.host_ip && (s.domain || s.remote)" class="link small dn" :to="requestsFor(s)">{{ t('flow.requests.related') }}</RouterLink>
                 <div class="faint addr small" v-if="s.domain && s.remote !== s.domain">{{ s.remote }}</div>
                 <div class="faint small dn" v-else-if="s.asn">{{ countryName(s.asn.country) || s.asn.country }} · {{ s.asn.name }}</div>
                 <div class="small dn route" v-if="s.route" :title="s.route.rule">{{ s.route.group }} · {{ s.route.node }}</div>
@@ -188,19 +190,24 @@ import { useRoute, useRouter } from 'vue-router'
 import http, { enc } from '../api.js'
 import Icon from '../components/Icon.vue'
 import RangeTabs from '../components/RangeTabs.vue'
+import RequestLogs from '../components/RequestLogs.vue'
 import WorldMap from '../components/WorldMap.vue'
 import { duration, exportCsv } from '../csv.js'
 import { appName, bytes, catColor, countryName, pct, rate } from '../format.js'
 import { ui } from '../state.js'
 import { remoteEntry } from '../remote-link.js'
 
-const TABS = ['live', 'dest', 'proxy']
+const TABS = ['live', 'dest', 'proxy', 'requests']
 const SRC_CLASS = { conn: 'ok', proxy: 'ok', pair: '', ip: 'grey', none: 'warn' }
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const tab = computed(() => (TABS.includes(route.query.tab) ? route.query.tab : 'live'))
 const setTab = k => router.replace({ query: k === 'live' ? {} : { tab: k } })
+function requestsFor(s) {
+  return { path: '/flow', query: { site: route.query.site, tab: 'requests', client: s.host_ip,
+    hostname: s.domain || s.remote, start: Math.floor(s.start), end: Math.floor(s.last) + 1 } }
+}
 const err = ref('')
 const proto = p => ({ 6: 'TCP', 17: 'UDP', 1: 'ICMP', 58: 'ICMPv6', 47: 'GRE', 50: 'ESP' }[p] || `IP/${p}`)
 
@@ -301,7 +308,8 @@ watch([tab, () => ui.range, merge, kind], () => {
   country.value = ''
   if (tab.value === 'dest') loadDest()
   else if (tab.value === 'proxy') loadPx()
-  else loadLive()
+  else if (tab.value === 'live') loadLive()
+  else err.value = ''
 }, { immediate: true })
 </script>
 

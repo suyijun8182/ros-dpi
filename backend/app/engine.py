@@ -19,7 +19,7 @@ from app.database import upsert_add
 from app import dnsmap
 from app.capture import capture
 from app.dnsmap import ConnNames, DnsMap, pick_cname
-from app.models import DEFAULT_SITE
+from app.models import DEFAULT_SITE, RequestLog
 from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, Host, HostDomainDay, OpLog, Setting, TrafficDay,
                         TrafficHour, UnmatchedDay,
                         TrafficMinute)
@@ -927,6 +927,7 @@ class Engine:
                                      (UnmatchedDay, UnmatchedDay.ts, UNMATCHED_DAYS),
                                      (DomainGeo, DomainGeo.updated, r["domain"]),
                                      (AccessLog, AccessLog.ts_start, r["log"]),
+                                     (RequestLog, RequestLog.ts, r["log"]),
                                      (AuditEvent, AuditEvent.ts, r["event"]),
                                      (OpLog, OpLog.ts, r["event"])):
                 try:

@@ -13,10 +13,10 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session, with_loader_criteria
 
 from app.models import (DEFAULT_SITE, AccessLog, AccuracyProbe, AuditEvent, Department, Host, HostDomainDay, HostName,
-                        Person, PersonDevice, TrafficDay, TrafficHour, TrafficMinute, UnmatchedDay)
+                        Person, PersonDevice, RequestLog, TrafficDay, TrafficHour, TrafficMinute, UnmatchedDay)
 
 SITE_MODELS = (TrafficMinute, TrafficHour, TrafficDay, HostDomainDay, UnmatchedDay, Host, HostName, PersonDevice,
-               AccessLog, AuditEvent, Person, Department, AccuracyProbe)
+               AccessLog, RequestLog, AuditEvent, Person, Department, AccuracyProbe)
 
 
 def site_of(db) -> str:

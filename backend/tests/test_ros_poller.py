@@ -134,10 +134,17 @@ def test_fasttrack_check_respects_connection_bytes(monkeypatch):
 
 
 def test_poll_401_gives_actionable_error_and_keeps_status_usable(monkeypatch):
+    _use_mock(monkeypatch)
+    poller.poll()
+    last_success = poller.status()["last_success"]
+    assert last_success == poller.last_poll > 0
     _use_mock(monkeypatch, status=401)
     poller.poll()
     st = poller.status()
     assert not st["ok"] and "401" in st["error"] and "用户名 / 密码" in st["error"]
+    assert st["last_success"] == last_success
+    poller.configure("https://another-router", "u", "p", False)
+    assert poller.status()["last_success"] == 0
 
 
 def test_policy_routing_multi_wan_lines(monkeypatch):

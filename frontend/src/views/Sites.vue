@@ -3,19 +3,18 @@
     <div class="page-h">
       <h1>{{ t('sites.allTitle') }}</h1>
       <span class="lead">{{ t('sites.allLead') }}</span>
+      <RouterLink v-if="isAdmin" class="btn sm" :to="{ name: 'settings', query: { tab: 'system' }, hash: '#sites' }">{{ t('sites.diag.sources') }}</RouterLink>
     </div>
 
     <div v-if="error" class="err">{{ error }}</div>
 
     <div class="grid cards">
-      <button v-for="s in rows" :key="s.slug" class="panel card" type="button" @click="open(s.slug)"
-              :aria-label="t('sites.open', { name: s.name })">
+      <article v-for="s in rows" :key="s.slug" class="panel card">
         <div class="panel-h">
-          <span class="dot" :class="state(s)" />
-          <h2>{{ s.name }}</h2>
+          <h2><RouterLink :to="{ path: '/', query: { site: s.slug } }" :aria-label="t('sites.open', { name: s.name })">{{ s.name }}</RouterLink></h2>
           <span class="faint small slug">{{ s.slug }}</span>
           <span class="sp" />
-          <span class="pill" :class="{ ok: state(s) === 'on', bad: state(s) === 'bad', grey: state(s) === '' , warn: state(s) === 'warn' }">{{ stateText(s) }}</span>
+          <span v-if="!s.enabled" class="pill grey">{{ t('sites.state.off') }}</span>
         </div>
         <div class="panel-b">
           <div class="rates">
@@ -27,6 +26,7 @@
             <div><dt>{{ t('sites.online') }}</dt><dd class="num">{{ s.online }}</dd></div>
             <div v-if="s.identity"><dt>RouterOS</dt><dd>{{ s.identity }}</dd></div>
           </dl>
+          <SiteDiagnostics v-if="s.enabled" :site="s" />
           <div class="apps" v-if="s.apps.length">
             <div v-for="a in s.apps" :key="a.id" class="app">
               <i :style="{ background: groupColor(a.group) }" /><span class="name">{{ appName(a) }}</span>
@@ -37,7 +37,7 @@
           <div v-else class="faint small">{{ t('sites.noTraffic') }}</div>
           <div v-if="s.ros_error" class="err small">{{ s.ros_error }}</div>
         </div>
-      </button>
+      </article>
     </div>
   </div>
 </template>
@@ -45,35 +45,26 @@
 <script setup>
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import http from '../api.js'
+import http, { isAdmin } from '../api.js'
+import SiteDiagnostics from '../components/SiteDiagnostics.vue'
 import { appName, bytes, groupColor, rate } from '../format.js'
 import { usePoll } from '../poll.js'
 
 const { t } = useI18n()
-const router = useRouter()
 const rows = ref([])
 
 const { error } = usePoll(async () => { rows.value = (await http.get('/sites/overview')).sites }, 10000)
 
-// 停用：灰；RouterOS 连不上：红；3 分钟没收到流量：黄；正常：绿
-function state(s) {
-  if (!s.enabled) return ''
-  if (s.ros_enabled && !s.ros_ok && s.ros_last_poll) return 'bad'
-  return s.receiving ? 'on' : 'warn'
-}
-function stateText(s) {
-  return t('sites.state.' + ({ '': 'off', bad: 'rosDown', warn: 'noFlow', on: 'ok' })[state(s)])
-}
-const open = slug => router.push({ path: '/', query: { site: slug } })
 </script>
 
 <style scoped>
 .cards { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
-.card { text-align: left; font: inherit; color: inherit; cursor: pointer; padding: 0; border: 1px solid var(--line);
+.card { position: relative; text-align: left; font: inherit; color: inherit; padding: 0; border: 1px solid var(--line);
   display: flex; flex-direction: column; justify-content: flex-start; }
 .card:hover { border-color: var(--brand-ink); }
-.card:focus-visible { outline: 2px solid var(--brand-ink); outline-offset: 2px; }
+.card:focus-within { outline: 2px solid var(--brand-ink); outline-offset: 2px; }
+.card h2 a { color: inherit; text-decoration: none; }
+.card h2 a::after { content: ''; position: absolute; inset: 0; }
 .panel-h { display: flex; align-items: center; gap: 8px; }
 .panel-h h2 { margin: 0; }
 .slug { font-family: var(--cond); }

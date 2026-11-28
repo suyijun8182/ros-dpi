@@ -60,6 +60,12 @@
         <div class="panel-h"><h2>{{ t('rules.addTitle') }}</h2></div>
         <div class="panel-b intro"><div class="info-bar"><span class="ic">i</span><div><b>{{ t('rules.title') }}</b><span>{{ t('rules.intro') }}</span></div></div></div>
         <form class="panel-b form" @submit.prevent="add">
+          <label v-if="siteState.multi">{{ t('rules.siteScope') }}
+            <select class="input" v-model="f.site">
+              <option :value="null">{{ t('rules.globalScope') }}</option>
+              <option v-for="s in siteState.list" :key="s.slug" :value="s.slug">{{ s.name }}</option>
+            </select>
+          </label>
           <div class="seg">
             <button type="button" v-for="k in ['domain', 'cidr', 'port']" :key="k" :class="{ on: f.kind === k }" @click="f.kind = k">{{ t('rules.kinds.' + k) }}</button>
           </div>
@@ -182,13 +188,14 @@ import Icon from '../components/Icon.vue'
 import RangeTabs from '../components/RangeTabs.vue'
 import { CAT_GROUP, ago, appName, bytes, catColor, catName, datetime, groupName, pct } from '../format.js'
 import { ui } from '../state.js'
+import { siteName, siteState } from '../site.js'
 
 const { t } = useI18n()
 const meta = ref({ groups: [], categories: [], apps: [] })
 const rules = ref([])
 const unknown = ref([])
 const newApp = ref(false)
-const f = reactive({ kind: 'domain', pattern: '', app_id: '', app_name: '', category: 'web' })
+const f = reactive({ kind: 'domain', pattern: '', app_id: '', app_name: '', category: 'web', site: null })
 const formErr = ref('')
 const testDomain = ref('')
 const testRes = ref(null)
@@ -334,7 +341,9 @@ async function add() {
 }
 
 async function del(r) {
-  if (!confirm(t('rules.cm.delConfirm', { p: r.pattern }))) return
+  const message = t('rules.cm.delConfirm', { p: r.pattern })
+  const scope = r.site ? siteName(r.site) : t('rules.globalScope')
+  if (!confirm(siteState.multi ? message + '\n' + t('rules.appliesTo', { scope }) : message)) return
   formErr.value = ''
   try {
     const res = await http.delete(`/rules/${r.id}`)
