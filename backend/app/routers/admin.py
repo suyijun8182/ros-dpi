@@ -511,6 +511,7 @@ def system(db: Session = Depends(get_db)):
     return {
         "version": __version__,
         "dashboard_title": _get(db, "dashboard_title", ""),
+        "memory_counts": engine.memory_counts(),
         "collector": {
             "flows": st["flows"], "flows_dropped": st["flows_dropped"], "bytes": st["bytes_seen"],
             "last_flow": st["last_flow"], "exporters": st["exporters"],

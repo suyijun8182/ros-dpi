@@ -22,7 +22,7 @@ import threading
 import time
 from collections import defaultdict
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app import timeutil
@@ -31,6 +31,7 @@ from app.database import upsert_add
 from app.models import DnsCache, HostDomainDay, Setting, TrafficDay
 
 FP_KEY = "reclass_fp"
+SCAN_BATCH = 1000
 _reclass_lock = threading.Lock()   # 自动任务和手动按钮可能同时触发：串行化，避免两轮重算搬同一批字节
 # 只说明协议、地区或“是个网站”的笼统分类：可以被升级成具体应用，但重算不会把行改成它们
 VAGUE_APPS = GENERIC_APPS | {CN_NET, "cn_web", "unknown"}
@@ -75,8 +76,12 @@ def reclassify(engine, db, before: int | None = None, attempts: int = 3, since: 
 def _dns_domain_map(db) -> dict[str, str]:
     """未过期的 IP→域名映射（嗅探 / MosDNS / AdGuard Home 积累的），给纯 IP 的历史行反查域名"""
     now = int(time.time())
-    rows = db.execute(select(DnsCache.ip, DnsCache.name).where(DnsCache.expires > now)).all()
-    return dict(rows)
+    rows = db.execute(select(DnsCache.ip, DnsCache.name).where(DnsCache.expires > now)
+                      .execution_options(yield_per=SCAN_BATCH))
+    try:
+        return {ip: name for ip, name in rows}
+    finally:
+        rows.close()
 
 
 def _new_app(classifier, dom: str, old_app: str, cache: dict) -> str | None:
@@ -194,24 +199,41 @@ def _reclassify_once(engine, db, before: int | None, since: int | None = None, w
     before = timeutil.day_bucket(time.time()) if before is None else before
     cache = _dns_domain_map(db)
     moves: dict = defaultdict(lambda: defaultdict(int))  # (ts, host, 旧应用) -> {新应用: 字节}
-    marks: list[dict] = []
     q = select(HostDomainDay.site, HostDomainDay.ts, HostDomainDay.host, HostDomainDay.domain, HostDomainDay.app, HostDomainDay.bytes)         .where(HostDomainDay.ts < before)
     if since is not None:
         q = q.where(HostDomainDay.ts >= since)
     if where:
         q = q.where(*where)
-    rows = db.execute(q).all()
-    if pred is not None:
-        rows = [r for r in rows if pred(r[3])]
-    for site, ts, host, dom, old_app, b in rows:
-        if not b:
-            continue
-        new_app = (_forced_app if force else _new_app)(classifier_of(site), dom, old_app, cache)
-        if new_app:
-            moves[(site, int(ts), host, old_app)][new_app] += int(b)
-            marks.append({"site": site, "ts": int(ts), "host": host, "domain": dom, "app": new_app})
-    if marks:
-        db.bulk_update_mappings(HostDomainDay, marks)
+    # Materialize only one page and close its cursor before updating. An open
+    # streaming MySQL cursor cannot share the connection with these writes.
+    # The key excludes app: updates may change a filter but never our position.
+    keys = (HostDomainDay.site, HostDomainDay.ts, HostDomainDay.host, HostDomainDay.domain)
+    last = None
+    scanned = 0
+    while True:
+        page = q.order_by(*keys).limit(SCAN_BATCH)
+        if last is not None:
+            page = page.where(or_(*(and_(*(keys[j] == last[j] for j in range(i)), keys[i] > last[i])
+                                   for i in range(len(keys)))))
+        with db.execute(page) as result:
+            rows = result.all()
+        if not rows:
+            break
+        last = tuple(rows[-1][:4])
+        marks = []
+        for site, ts, host, dom, old_app, b in rows:
+            if pred is not None and not pred(dom):
+                continue
+            scanned += 1
+            if not b:
+                continue
+            new_app = (_forced_app if force else _new_app)(classifier_of(site), dom, old_app, cache)
+            if new_app:
+                moves[(site, int(ts), host, old_app)][new_app] += int(b)
+                marks.append({"site": site, "ts": int(ts), "host": host, "domain": dom, "app": new_app})
+        if marks:
+            db.bulk_update_mappings(HostDomainDay, marks)
+        # All pages and the traffic totals remain in the caller's transaction.
 
     # 先在内存里把搬移汇总（同一个目标行可能来自多个源、同一个源可能拆给多个目标），再统一落库
     srcs: dict = defaultdict(lambda: [0, 0, 0])  # (ts, host, 旧应用) -> 要减掉的 [up, down, flows]
@@ -259,7 +281,7 @@ def _reclassify_once(engine, db, before: int | None, since: int | None = None, w
                    [{"site": key[0], "ts": key[1], "host": key[2], "app": key[3],
                      "up": up, "down": down, "flows": flows}],
                    ["site", "ts", "host", "app"], ["up", "down", "flows"])
-    return {"scanned": len(rows), "rows_moved": len(dsts), "bytes_moved": sum(v[0] + v[1] for v in dsts.values()),
+    return {"scanned": scanned, "rows_moved": len(dsts), "bytes_moved": sum(v[0] + v[1] for v in dsts.values()),
             "flows_moved": sum(v[2] for v in dsts.values()), "seconds": round(time.time() - t0, 1)}
 
 

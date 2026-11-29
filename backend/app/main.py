@@ -150,6 +150,8 @@ async def lifespan(app: FastAPI):
     sched.add_job(_safe(registry.flush, "flush"), "cron", second=0, max_instances=1, coalesce=True)
     sched.add_job(_safe(audit.auditor.flush_deferred, "notify-deferred"), "cron", second=30, max_instances=1, coalesce=True)
     sched.add_job(_safe(registry.cleanup, "cleanup"), "cron", minute=17, max_instances=1)
+    sched.add_job(_safe(registry.cleanup_memory, "memory-cleanup"), "interval", minutes=5,
+                  max_instances=1, coalesce=True)
     sched.add_job(_safe(_reconnect, "db-reconnect"), "interval", seconds=30, max_instances=1, coalesce=True)
     # 外部数据源：没配置时 poll() 直接返回
     sched.add_job(_safe(integrations.singbox.poll, "singbox"), "interval", seconds=5, max_instances=1, coalesce=True)

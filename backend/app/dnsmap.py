@@ -6,10 +6,25 @@ DNS TTL 往往只有几十秒，但连接会持续很久，所以保留时间取
 import threading
 import time
 from collections import OrderedDict
+from itertools import islice
 
 MIN_KEEP = 6 * 3600
 MAX_KEEP = 48 * 3600
 MAX_ENTRIES = 300_000
+
+
+def _compact(d: OrderedDict) -> OrderedDict:
+    """pop/del leave the hash table allocated; rebuild only when clearly sparse.
+
+    A compact OrderedDict on 64-bit CPython uses roughly 75-120 bytes/key.
+    The generous threshold avoids copying normally occupied tables on every purge.
+    Call while holding the owner's lock; rebuilding preserves update/eviction order.
+    """
+    if not d:
+        d.clear()
+    elif d.__sizeof__() > max(4096, len(d) * 256):
+        return OrderedDict(d.items())
+    return d
 
 
 
@@ -70,9 +85,15 @@ class DnsMap:
         return {v[0]: ip for ip, v in items}
 
     def load(self, rows):
-        with self._lock:
-            for ip, name, cname, exp in rows:
-                self._d[ip] = (name, cname, exp)
+        rows = iter(rows)
+        # Fetch streaming database pages outside the collector's lock.
+        while chunk := list(islice(rows, 1000)):
+            with self._lock:
+                for ip, name, cname, exp in chunk:
+                    self._d[ip] = (name, cname, exp)
+                    self._d.move_to_end(ip)
+                    while len(self._d) > self.max_entries:
+                        self._d.popitem(last=False)
 
     def purge(self, now: float | None = None) -> int:
         now = now or time.time()
@@ -80,6 +101,7 @@ class DnsMap:
             dead = [ip for ip, v in self._d.items() if v[2] < now]
             for ip in dead:
                 del self._d[ip]
+            self._d = _compact(self._d)
         return len(dead)
 
     def take_dirty(self) -> dict:
@@ -89,6 +111,10 @@ class DnsMap:
 
     def __len__(self):
         return len(self._d)
+
+    def memory_counts(self) -> dict:
+        with self._lock:
+            return {"dns": len(self._d), "dns_dirty": len(self.dirty)}
 
 
 class ConnNames:
@@ -147,7 +173,13 @@ class ConnNames:
     def purge(self, now: float | None = None):
         now = now or time.time()
         with self._lock:
-            for d, keep in ((self.conn, self.CONN_KEEP), (self.pair, self.PAIR_KEEP)):
+            for attr, keep in (("conn", self.CONN_KEEP), ("pair", self.PAIR_KEEP)):
+                d = getattr(self, attr)
                 # 按插入/更新顺序排列，从最旧的开始删
                 while d and now - next(iter(d.values()))[2] > keep:
                     d.popitem(last=False)
+                setattr(self, attr, _compact(d))
+
+    def memory_counts(self) -> dict:
+        with self._lock:
+            return {"conn_names": len(self.conn), "pair_names": len(self.pair)}

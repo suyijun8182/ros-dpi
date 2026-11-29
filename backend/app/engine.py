@@ -867,10 +867,11 @@ class Engine:
         一次性的升级回填、识别器加载由默认站点做一次（识别器共用）"""
         now = int(time.time())
         with database.session() as db:
-            rows = db.execute(select(DnsCache.ip, DnsCache.name, DnsCache.cname, DnsCache.expires)
-                              .where(DnsCache.expires > now)).all()
-            if not full:
+            with db.execute(select(DnsCache.ip, DnsCache.name, DnsCache.cname, DnsCache.expires)
+                            .where(DnsCache.expires > now).order_by(DnsCache.expires, DnsCache.ip)
+                            .execution_options(yield_per=1000)) as rows:
                 self.dns.load(rows)
+            if not full:
                 return
             hostnames.migrate_aliases(db)
         try:
@@ -884,7 +885,6 @@ class Engine:
                 migrate.run(db)   # 0.6.3：大类改成维盟的 17 类
         except Exception as e:  # noqa: BLE001
             print(f"[db] 大类迁移失败：{type(e).__name__}: {e}", flush=True)
-        self.dns.load(rows)
         self.reload_rules()      # LAN 网段按站点存在 sites 表，由 registry.load 设置
 
     @staticmethod
@@ -900,8 +900,18 @@ class Engine:
             db.commit()
             print(f"[db] 已回填 {len(doms)} 个域名的主域名列", flush=True)
 
-    def cleanup(self, db_too: bool = True):
-        """db_too：按保留期清理数据库（全站点共用的表，只由一个 Engine 做）"""
+    def memory_counts(self) -> dict:
+        """Counts only: no traffic contents or expensive recursive heap traversal."""
+        counts = {**self.dns.memory_counts(), **self.names.memory_counts()}
+        with self.lock:
+            counts.update({name.lstrip("_"): len(getattr(self, name)) for name in
+                           ("sessions", "visits", "_closed_visits", "_buf", "_dom", "_ipdest", "_unm", "_lan_cache")})
+        # Classifier is shared across sites unless explicitly overridden.
+        classifier = getattr(self.classifier, "_base", self.classifier)
+        counts["classifier_cache"] = len(classifier._cache)
+        return counts
+
+    def cleanup_memory(self):
         # 内存表的清理不依赖数据库：安装向导完成前也要做，否则长时间不配置会一直涨
         self.dns.purge()
         with self.lock:
@@ -913,6 +923,10 @@ class Engine:
                 for name in ("_dom", "_ipdest", "_seen", "_unm"):
                     if len(getattr(self, name)) > 200_000:
                         getattr(self, name).clear()
+
+    def cleanup(self, db_too: bool = True):
+        """db_too：按保留期清理数据库（全站点共用的表，只由一个 Engine 做）"""
+        self.cleanup_memory()
         if not database.is_configured() or not db_too:
             return
         from app import compliance

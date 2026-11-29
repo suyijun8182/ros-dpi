@@ -13,6 +13,8 @@ import ipaddress
 import threading
 import time
 from collections import defaultdict
+from heapq import nlargest
+from itertools import groupby
 
 from sqlalchemy import func, select
 
@@ -20,6 +22,7 @@ from app.models import HostDomainDay
 
 MAX_IPS = 200_000
 MAX_DOMAINS = 200_000
+READ_BATCH = 1000
 # IPv6 精确地址在不同网络里几乎不重复（中国环境以 IPv6 公网为主）：按 /64 前缀聚合记忆与共享
 
 
@@ -57,26 +60,36 @@ class LocalDB:
         笼统结论（HTTPS / QUIC / 国内网络 / 未识别……）不进记忆：它们会挡住后面更准的识别，还会自我强化"""
         from app.reclass import _vague
         ip_votes: dict = defaultdict(dict)
-        dom_votes: dict = defaultdict(dict)
         rows = db.execute(
             select(HostDomainDay.domain, HostDomainDay.app, func.sum(HostDomainDay.bytes))
             .group_by(HostDomainDay.domain, HostDomainDay.app)
-        ).all()
-        for dom, app, b in rows:
-            if classifier is not None and _vague(classifier, app):
-                continue
-            if _is_ip(dom):
-                key = _v6key(dom) or dom
-                votes = ip_votes
-            else:
-                key, votes = dom, dom_votes
-            per = votes[key]
-            per[app] = per.get(app, 0) + int(b or 0)
+            .order_by(HostDomainDay.domain, HostDomainDay.app)
+            .execution_options(yield_per=READ_BATCH)
+        )
+
+        def domain_winners():
+            # One domain's votes at a time. IPv6 prefixes still need aggregation
+            # across distinct addresses, so retain only that separate vote map.
+            for dom, group in groupby(rows, key=lambda r: r[0]):
+                per = {app: int(b or 0) for _, app, b in group
+                       if classifier is None or not _vague(classifier, app)}
+                if not per:
+                    continue
+                if _is_ip(dom):
+                    votes = ip_votes[_v6key(dom) or dom]
+                    for app, b in per.items():
+                        votes[app] = votes.get(app, 0) + b
+                else:
+                    yield dom, max(per, key=per.get), sum(per.values())
+
+        try:
+            domains = {dom: app for dom, app, _ in
+                       nlargest(MAX_DOMAINS, domain_winners(), key=lambda r: r[2])}
+        finally:
+            rows.close()  # also close unbuffered MySQL cursors on failure
         # 只留最大的 MAX_IPS / MAX_DOMAINS 个键（按总字节），避免极端环境下无限膨胀
         ips = {k: max(p, key=p.get) for k, p in
-               sorted(ip_votes.items(), key=lambda kv: -sum(kv[1].values()))[:MAX_IPS]}
-        domains = {k: max(p, key=p.get) for k, p in
-                   sorted(dom_votes.items(), key=lambda kv: -sum(kv[1].values()))[:MAX_DOMAINS]}
+               nlargest(MAX_IPS, ip_votes.items(), key=lambda kv: sum(kv[1].values()))}
         with self.lock:
             self.ips = ips
             self.domains = domains

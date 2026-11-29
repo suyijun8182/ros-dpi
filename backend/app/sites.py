@@ -5,6 +5,7 @@
 - 没对上任何站点的包丢弃，按 (IP, 类型) 计数，每分钟落库到 unknown_sources，设置页里可以一键登记。
 """
 import ipaddress
+import json
 import threading
 import time
 
@@ -236,11 +237,18 @@ class SiteRegistry:
         except Exception as ex:  # noqa: BLE001
             print(f"[sites] 未登记来源落库失败：{type(ex).__name__}: {ex}", flush=True)
 
+    def cleanup_memory(self):
+        # The default engine may also be in all(); clean each object only once.
+        for e in dict.fromkeys([default_engine, *self.all()]):
+            e.cleanup_memory()
+
     def cleanup(self):
         default_engine.cleanup()            # 内存 + 按保留期清理数据库（全站点共用的表，只做一次）
         for e in self.all():
             if e is not default_engine:
                 e.cleanup(db_too=False)
+        for e in dict.fromkeys([default_engine, *self.all()]):
+            print("[memory] " + json.dumps({"site": e.site, "counts": e.memory_counts()}), flush=True)
         if database.is_configured():
             with database.session() as db:
                 db.execute(delete(UnknownSource).where(UnknownSource.last_seen < time.time() - UNKNOWN_DAYS * 86400))
