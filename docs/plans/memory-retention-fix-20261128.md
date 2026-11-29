@@ -57,4 +57,33 @@ backend/.venv/Scripts/python.exe scripts/bench_memory_retention.py reclass
 - 停服一致备份位于 `/var/backups/ros-dpi/pre-0.8.3-20261129T040748Z`，包含旧二进制、data、环境文件、systemd 单元、manifest 和回退说明；数据库副本哈希与源文件一致。
 - 04:09:28 UTC 新服务启动。健康端点回报 0.8.3，首页和带认证系统诊断接口成功，数据库 quick_check 通过。原有站点 1、账号 1、终端 132 均保留，访问记录从 1,413,551 增至 1,413,760，分钟流量时间戳从 1795925220 增至 1795925400。
 - 04:11:34 UTC 现场：流量采集正常，NRestarts=0，主进程 RSS 266,828 KiB（约 261 MiB），MemAvailable 354,368 KiB（约 346 MiB）。DNS 11,237、连接域名 532、终端/目标对 1,626，说明恢复与新流量均已进入缓存。这是刚启动后的基线，不可与运行 10 小时的旧进程直接计算优化百分比。
-- 服务器 `/opt/ros-dpi/deployment.json` 保存版本、提交、哈希、备份路径及前后计数。原 `/var/tmp/rosdpi-diagnostics-20261128/resources.jsonl` 采样进程继续运行，本次额外快照在同目录 `deployment-083.jsonl`。原采样计划总长 24 小时，不意味着本次部署之后还能继续 24 小时。
+- 服务器 `/opt/ros-dpi/deployment.json` 保存版本、提交、哈希、备份路径及前后计数。部署时原 `/var/tmp/rosdpi-diagnostics-20261128/resources.jsonl` 采样进程继续运行，额外快照在同目录 `deployment-083.jsonl`。后续已替换为下述 48 小时采样，旧文件保留。
+
+## 后续观测与磁盘运行目录：2026-11-29 06:45–06:51 UTC
+
+0.8.3 运行约 2 小时 36 分钟后主进程 RSS 约 517 MiB，仍在增长；无自动重启、OOM、ERROR、Traceback 或后台任务错误。04:59 进程合计 RSS 464.1 MiB，05:59 为 490.3 MiB，06:44 为 518.1 MiB。这仍处于 6 / 12 小时连接缓存窗口内，不能仅凭这段曲线断言无限泄漏或已收敛。
+
+每小时缓存计数显示，连接域名从 1,588 → 17,026 → 32,969，06:45 即时值为 40,357；终端/目标对从 2,303 → 6,754 → 11,452，即时值为 12,539。快取确实在累积，但这些笔数不能解释每个 RSS 字节的归属。
+
+现场另确认一个独立的内存压力来源：单文件 PyInstaller 的 473 个运行文件、合计 109,438,306 bytes，被解压到 `/tmp/_MEI...`；此机 `/tmp` 是 tmpfs，`/var/tmp` 所在根分区是 ext4 且允许执行。服务 `memory.stat` 的 shmem 为 110,575,616 bytes（约 105.45 MiB），没有 swap 时这些 tmpfs 页不能像磁盘文件缓存那样回收。
+
+依据 [PyInstaller 临时目录说明](https://pyinstaller.org/en/stable/usage.html#using-environment-variables)，添加独立 systemd 覆盖文件 `/etc/systemd/system/ros-dpi.service.d/90-disk-runtime.conf`：
+
+```ini
+[Service]
+Environment=TMPDIR=/var/tmp
+```
+
+保留原有 `PrivateTmp=yes`、`ProtectSystem=strict` 和读写路径限制；[systemd 文档](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#PrivateTmp=)说明 PrivateTmp 为服务提供隔离的临时目录。配置备份及回退说明在 `/var/backups/ros-dpi/runtime-tmp-20261129T064730Z`。程序二进制 SHA-256 与前一节一致，未变更业务数据、数据库结构或缓存保留时间。
+
+06:47:55 UTC 验证新进程运行文件位于 `/var/tmp/_MEI...`，shmem 从 110,575,616 bytes 降到 4,096 bytes。运行文件改为磁盘文件缓存，仍会按需占 RAM，但允许在压力下回收；不能将重启后 anon / RSS 的下降全部计为本次优化效果。
+
+06:50:41 UTC 验证：健康接口与认证系统接口正常，flow_ok=true，已接收 8,297 条流，分钟流量最新时间戳 1795934940；NRestarts=0，无新增错误或 OOM。DNS 已恢复 12,465 条。主进程 RSS 338,160 KiB，MemAvailable 374,160 KiB，仍是启动阶段基线。
+
+### 延长监测
+
+- 复用脚本 [`scripts/sample_server_memory.py`](../../scripts/sample_server_memory.py)，仅使用 Linux 标准接口和 journal；记录 CPU、RSS、可用内存、OOM、cgroup anon/file/shmem，以及已有 `[memory]` 日志中的数值，不记录流量内容、域名、IP 或凭证。
+- 真实服务器上用 1 秒间隔、约 3.6 秒时长验证了 4 个样本，CPU 差分及 shmem 字段正常。
+- `rosdpi-memory-observe.service` 为临时 systemd 服务，自 06:49:59 UTC 起每分钟采样，计划约 48 小时，服务内存上限 64 MiB；启动时实际约 6.2 MiB。重启主机会中止此临时服务，不保证跨重启继续。
+- 结果：`/var/tmp/rosdpi-diagnostics-20261128/resources-after-disk-runtime.jsonl`。旧 sampler PID 11403 在确认新服务写出首条记录后停止，旧 `resources.jsonl` 完整保留。
+- 此次重启重置了连接缓存窗口，应从 06:47 的新进程起重新计算 6 / 12 / 48 小时观察期。采样服务仅记录数据，不会自动判定故障、改配置或重启应用。
