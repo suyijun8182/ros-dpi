@@ -15,7 +15,7 @@ from app import database, rulejobs
 from app.database import get_db
 from app.engine import engine, parse_cidrs
 from app import sites
-from app.memory import reclaim_after
+from app.memory import heavy_job_lock, reclaim_after
 from app.models import DEFAULT_SITE, CustomRule, Setting, Site
 from app.scoping import set_site, site_of
 from app.sites import registry
@@ -614,6 +614,15 @@ def system_update_run(request: Request, user: str = Depends(current_user), db: S
 @router.post("/library/update")
 def library_update(request: Request, user: str = Depends(current_user), db: Session = Depends(get_db)):
     """立即检查识别库更新（v2fly 规则 + ASN 库 + 补充库），返回最新状态"""
+    if not heavy_job_lock.acquire(blocking=False):
+        raise HTTPException(409, "后台识别库维护正在进行，请稍后重试")
+    try:
+        return _update_library(request, user, db)
+    finally:
+        heavy_job_lock.release()
+
+
+def _update_library(request, user, db):
     from app.classify.sources import sources
     from app.classify.updater import updater
     updater.check(force=True, reload=engine.reload_classifier)

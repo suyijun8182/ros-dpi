@@ -1,9 +1,11 @@
 import asyncio
 import os
 import tracemalloc
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
+from threading import Thread
 from datetime import datetime, timedelta
 
+from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -14,7 +16,7 @@ from app.asn import asndb
 from app.collector import start_listeners
 from app.config import get_settings
 from app.engine import engine
-from app.memory import MemoryProfile, measure_job, reclaim_after
+from app.memory import MemoryProfile, heavy_job_lock, measure_job, reclaim_after
 from app.models import Setting
 from app.sites import registry
 from app import audit  # noqa: F401  挂上审计（engine.audit）
@@ -31,9 +33,9 @@ from app.security import ensure_admin
 FRONTEND_DIR = os.environ.get("FRONTEND_DIR", os.path.join(os.path.dirname(__file__), "..", "frontend_dist"))
 
 
-def _safe(fn, name):
+def _safe(fn, name, *, heavy=False):
     def run():
-        with measure_job(name):
+        with (heavy_job_lock if heavy else nullcontext()), measure_job(name):
             try:
                 fn()
             except Exception as e:  # noqa: BLE001
@@ -51,16 +53,30 @@ def _apply_saved():
 
 
 def _on_db_ready():
-    """数据库连接成功后（启动时或安装向导保存后）执行。各步互不依赖：一步出错只记日志，不挡住后面的
-    （0.6.0 / 0.6.1 的主域名回填出错时，后面的外部数据源配置、自定义规则都没加载，外部数据源显示“未启用”）"""
+
+    """数据库连接成功后同步恢复数据库设置，识别库在后台加载。"""
     ensure_admin()   # 建管理员失败要报出来（安装向导靠这个提示）
-    for name, fn in (("sites", registry.load), ("load_state", registry.load_state), ("apply_settings", _apply_saved),
-                     ("rule_cache", _load_rule_cache), ("share_lib", _share_startup), ("local_db", _refresh_local)):
+    with heavy_job_lock:
+        _restore_steps((("sites", registry.load), ("load_state", registry.load_state),
+                        ("apply_settings", _apply_saved)))
+        # 重连可能由 HTTP 请求触发，加载大库不能占用请求线程。
+        Thread(target=_restore_db_state, name="rosdpi-db-startup", daemon=True).start()
+    print("[startup] 数据库已连接", flush=True)
+
+
+def _restore_db_state():
+    with heavy_job_lock:
+        _restore_steps((("rule_cache", _load_rule_cache), ("share_lib", _safe(_share_startup, "share-cache")),
+                        ("local_db", _safe(_refresh_local, "local-db-startup"))))
+
+
+def _restore_steps(steps):
+    """每一步独立记录错误，让后续初始化仍可进行。"""
+    for name, fn in steps:
         try:
             fn()
         except Exception as e:  # noqa: BLE001
             print(f"[startup] {name} 失败：{type(e).__name__}: {e}", flush=True)
-    print("[startup] 数据库已连接", flush=True)
 
 
 def _load_rule_cache():
@@ -165,8 +181,14 @@ async def lifespan(app: FastAPI):
         print("[startup] 未配置数据库，请在网页安装向导中填写 MySQL 信息", flush=True)
 
     transports = await start_listeners(registry, s.ipfix_port, s.tzsp_port)
-    sched = BackgroundScheduler(timezone=s.tz)
+    sched = BackgroundScheduler(timezone=s.tz, executors={"heavy": ThreadPoolExecutor(1)})
     started = datetime.now(sched.timezone)
+
+    def schedule_heavy(fn, name, trigger, **schedule):
+        # 等待前一个重任务结束可能超过 APScheduler 默认的 1 秒，仍应执行已到期的任务。
+        sched.add_job(_safe(fn, name, heavy=True), trigger, executor="heavy",
+                      max_instances=1, coalesce=True, misfire_grace_time=None, **schedule)
+
     if profile is not None:
         sched.add_job(_safe(profile.report, "memprofile"), "interval", hours=1,
                       max_instances=1, coalesce=True)
@@ -181,38 +203,35 @@ async def lifespan(app: FastAPI):
     sched.add_job(_safe(integrations.mosdns.poll, "mosdns"), "interval", seconds=5, max_instances=1, coalesce=True)
     sched.add_job(_safe(integrations.localdns.poll, "localdns"), "interval", seconds=5, max_instances=1, coalesce=True)
     sched.add_job(_safe(integrations.adguard.poll, "adguard"), "interval", seconds=5, max_instances=1, coalesce=True)
-    sched.add_job(_safe(_refresh_local, "local-db"), "interval", hours=1, max_instances=1, coalesce=True)
-    sched.add_job(_safe(_share_cycle, "share"), "interval", minutes=30, max_instances=1, coalesce=True,
-                  next_run_time=started + timedelta(minutes=5))
+    schedule_heavy(_refresh_local, "local-db", "interval", hours=1)
+    schedule_heavy(_share_cycle, "share", "interval", minutes=30, next_run_time=started + timedelta(minutes=5))
     # 识别库更新 / 过了零点后的自动重算：指纹没变时开销只有一次设置查询。启动后等 15 分钟再跑第一次，
     # 第三方库、ASN、国内列表是在后台线程加载的，不能用没加载完的识别器去算历史
-    sched.add_job(_safe(_auto_reclassify, "auto-reclass"), "interval", hours=1, max_instances=1, coalesce=True,
-                  next_run_time=started + timedelta(minutes=15))
-    sched.add_job(_safe(_auto_update_rules, "rules-update"), "interval", hours=6, max_instances=1, coalesce=True,
-                  next_run_time=started + timedelta(minutes=4))
+    schedule_heavy(_auto_reclassify, "auto-reclass", "interval", hours=1,
+                   next_run_time=started + timedelta(minutes=15))
+    schedule_heavy(_auto_update_rules, "rules-update", "interval", hours=6,
+                   next_run_time=started + timedelta(minutes=4))
     # 审计报表：日报每天 08:00 推送昨天的，周报每周一 08:30 推送近 7 天的（在审计 → 报表里开启）
     sched.add_job(_safe(lambda: audit.push_report("daily"), "report-daily"), "cron", hour=8, minute=0)
     # 终端类型：每小时按主机名、MAC 厂商、最近用过的应用重新识别；MAC 厂商库每 30 天更新
-    sched.add_job(_safe(devtype.refresh_all, "devtype"), "cron", minute=7, max_instances=1, coalesce=True)
-    sched.add_job(_safe(devtype.oui.update if s.oui_db else devtype.oui.load, "oui-db"), "interval", hours=24,
-                  max_instances=1, coalesce=True)
-    sched.add_job(_safe(devtype.startup, "devtype-startup"), "date",
-                  run_date=started + timedelta(minutes=6))
+    schedule_heavy(devtype.refresh_all, "devtype", "cron", minute=7)
+    schedule_heavy(devtype.oui.update if s.oui_db else devtype.oui.load, "oui-db", "interval", hours=24)
+    schedule_heavy(devtype.startup, "devtype-startup", "date", run_date=started + timedelta(minutes=6))
     sched.add_job(_safe(lambda: audit.push_report("weekly"), "report-weekly"), "cron", day_of_week="mon", hour=8, minute=30)
     if s.asn_db:
-        sched.add_job(_safe(_auto_update_db(asndb.update), "asn-db"), "interval", hours=6,
-                      max_instances=1, coalesce=True, next_run_time=started + timedelta(minutes=1))
+        schedule_heavy(_auto_update_db(asndb.update), "asn-db", "interval", hours=6,
+                       next_run_time=started + timedelta(minutes=1))
     # 补充识别库：国内域名列表 + 官方 IP 段（sources.py，只做兜底；没配置的来源直接跳过）
     from app.classify.sources import sources as extra_sources
     if s.china_db or s.iplist_db:
         # 每 6 小时看一次，文件满一天才重新下载（间隔和过期时间都是 24 小时会因几秒误差拖成两天）
-        sched.add_job(_safe(_auto_update_db(extra_sources.update), "extra-db"), "interval", hours=6,
-                      max_instances=1, coalesce=True, next_run_time=started + timedelta(minutes=2))
+        schedule_heavy(_auto_update_db(extra_sources.update), "extra-db", "interval", hours=6,
+                       next_run_time=started + timedelta(minutes=2))
     # 第三方规则库：blackmatrix7（应用级）、Hagezi / UT1（分类级），见 classify/lists.py
     from app.classify.lists import lists as rule_lists
     if s.bm7_db or s.hagezi_db or s.ut1_db:
-        sched.add_job(_safe(_auto_update_db(rule_lists.update), "rule-lists"), "interval", hours=6,
-                      max_instances=1, coalesce=True, next_run_time=started + timedelta(minutes=3))
+        schedule_heavy(_auto_update_db(rule_lists.update), "rule-lists", "interval", hours=6,
+                       next_run_time=started + timedelta(minutes=3))
     sched.add_job(_safe(registry.sample_all, "ros-rate"), "interval", seconds=max(s.ros_rate_seconds, 2),
                   max_instances=1, coalesce=True)
     sched.add_job(_safe(registry.poll_all, "ros-poll"), "interval", seconds=s.ros_poll_seconds,

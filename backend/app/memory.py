@@ -2,11 +2,16 @@
 import gc
 import os
 import sys
+import threading
 import time
 import tracemalloc
 from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
+
+
+# Maintenance builds can allocate large replacement indexes. Lookups use the live indexes.
+heavy_job_lock = threading.Lock()
 
 
 if sys.platform == "win32":
