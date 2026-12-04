@@ -36,6 +36,7 @@ services:
 
 ## What's new
 
+- **0.8.6** · 启动时每个识别库只载入一次，重任务依序执行，ASN 索引改为紧凑结构（本机载入耗时约 22 → 6 秒、内存增量约 72 → 24 MiB），启动期间网页仍可访问；`[job]` 日志只记录耗时或内存变化较大的任务。Startup loads each library once, heavy jobs run one at a time, compact ASN index, quieter job logs.
 - **0.8.5** · 修正内存随运行时间持续增长：缓存上限按物理内存计算、规则未变更时不重载、社区库分块载入、定时回收内存，新增 `MEMORY_BUDGET_MB` 与 compose `mem_limit` 示例；系统设置外部数据源改为卡片分组，并提高说明文字对比度。Fixes memory growth over time (memory-sized caches, skip unchanged rule reloads, chunked community library, periodic reclaim, `MEMORY_BUDGET_MB`); settings page cleanup and better text contrast.
 - **0.8.3** · 社区共享库默认主站改为 `http://198.55.109.62:8080`，使用内置地址的实例升级后自动切换，自定义地址继续优先；降低长时间运行的内存保留与后台任务峰值。Default community hub moved to `http://198.55.109.62:8080` (custom hub URLs still take precedence); lower long-running memory retention and background-task peaks.
 - **0.8.2** · 多站点增加 API / IPFIX / TZSP 诊断和规则作用域筛选；流量流向新增请求路径日志，可按站点导入应用或代理 JSONL、去重并查询同期请求。HTTPS / WSS 路径需由应用或终止 TLS 的代理提供。降低规则加载内存峰值及整合轮询重复加载证书的 CPU 开销。**升级前备份数据库；首次启动创建请求日志表，从 0.6.x 升级还会迁移多站点结构。** Adds site diagnostics, rule scope filters and imported request-path logs; reduces rule-loading memory peaks and repeated TLS initialization during polling. Encrypted request paths require application or TLS-terminating proxy logs. **Back up the database before upgrading.**
