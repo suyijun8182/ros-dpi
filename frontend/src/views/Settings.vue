@@ -145,20 +145,12 @@
               <p class="why" tabindex="0">{{ t('sources.agWhy') }}</p>
               <label for="ag-url">{{ t('sources.agUrl') }}</label>
               <input id="ag-url" class="input addr" v-model.trim="src.adguard_url" placeholder="http://192.168.9.2:3000" autocomplete="off" />
-              <div class="pair2">
-                <div>
-                  <label for="ag-user">{{ t('sources.agUser') }}</label>
-                  <input id="ag-user" class="input" v-model.trim="src.adguard_username" autocomplete="off" />
-                </div>
-                <div>
-                  <label for="ag-password">{{ t('sources.agPassword') }}</label>
-                  <div class="row">
-                    <input id="ag-password" class="input" type="password" v-model="src.adguard_password" autocomplete="new-password"
-                           :placeholder="s.integrations.has_adguard_password ? t('sources.agKept') : t('sources.agNone')" />
-                    <button v-if="s.integrations.has_adguard_password" type="button" class="btn sm" @click="clearAdguardPassword">{{ t('sources.agClear') }}</button>
-                  </div>
-                </div>
-              </div>
+              <label for="ag-user">{{ t('sources.agUser') }}</label>
+              <input id="ag-user" class="input" v-model.trim="src.adguard_username" autocomplete="off" />
+              <label for="ag-password">{{ t('sources.agPassword') }}</label>
+              <input id="ag-password" class="input" type="password" v-model="src.adguard_password" autocomplete="new-password"
+                     :placeholder="s.integrations.has_adguard_password ? t('sources.agKept') : t('sources.agNone')" />
+              <button v-if="s.integrations.has_adguard_password" type="button" class="btn sm clear-password" @click="clearAdguardPassword">{{ t('sources.agClear') }}</button>
               <div class="hint">{{ t('sources.agHint') }}</div>
               <div class="st" v-if="sys && sys.adguard && sys.adguard.enabled">
                 <span>{{ t('settings.last') }} {{ ago(sys.adguard.last) }}</span>
@@ -645,8 +637,7 @@ async function copy() {
 .src-card .hint { font-size: 12px; color: var(--faint); line-height: 1.5; }
 .src-card .row { display: flex; gap: 8px; }
 .src-card .row .input { flex: 1; min-width: 0; }
-.src-card .pair2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
-.src-card .pair2 > div { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.src-card .clear-password { align-self: flex-start; }
 .src-card .chk { display: flex; gap: 6px; align-items: center; cursor: pointer; color: var(--ink); }
 /* 状态行固定在卡片底部，左右卡片对齐 */
 .src-card .st { margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-wrap: wrap; gap: 4px 14px;
@@ -665,7 +656,7 @@ async function copy() {
   border-top: 1px solid var(--line); border-radius: 0 0 var(--r) var(--r); flex-wrap: wrap; }
 .src .acts .err { overflow-wrap: anywhere; }
 .src-card .addr { overflow-wrap: anywhere; }
-@media (max-width: 860px) { .src-grid, .src-grid.libs, .src-card .pair2 { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .src-grid, .src-grid.libs { grid-template-columns: 1fr; } }
 .ck .pill { margin-right: 4px; }
 .fixes { margin-top: 14px; display: grid; gap: 10px; }
 .iss { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 13.5px; }
