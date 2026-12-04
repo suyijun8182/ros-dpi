@@ -345,7 +345,7 @@ export default {
   },
   tokens: {
     title: 'API 令牌', info: '给 Home Assistant 等外部程序长期读取数据用：只读、不过期，删除后立即失效。令牌原文只在创建时显示一次。',
-    list: '令牌列表', add: '新建令牌', name: '名称', namePh: '例如 Home Assistant', prefix: '令牌开头', lastUsed: '最近使用', empty: '还没有 API 令牌。',
+    list: '令牌列表', add: '新建令牌', name: '名称', namePh: '例如 Home Assistant', prefix: '令牌开头', lastUsed: '最近使用', empty: '还没有 API 令牌。创建后可让 Home Assistant 等外部程序长期读取数据。',
     create: '创建', once: '请现在复制保存，关掉后就看不到了：', usage: '在请求头里带上令牌即可，例如读取首页汇总：', copy: '复制令牌', copied: '已复制', done: '我已保存',
     delTitle: '删除令牌', delText: '确定删除令牌 {name}？用它的程序会立即读不到数据。',
   },

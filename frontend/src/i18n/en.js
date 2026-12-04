@@ -345,7 +345,7 @@ export default {
   },
   tokens: {
     title: 'API tokens', info: 'Read-only tokens for Home Assistant and other programs. They never expire and stop working as soon as you delete them. The token is shown only once, when you create it.',
-    list: 'Tokens', add: 'New token', name: 'Name', namePh: 'e.g. Home Assistant', prefix: 'Starts with', lastUsed: 'Last used', empty: 'No API tokens yet.',
+    list: 'Tokens', add: 'New token', name: 'Name', namePh: 'e.g. Home Assistant', prefix: 'Starts with', lastUsed: 'Last used', empty: 'No API tokens yet. Create one to give apps like Home Assistant ongoing read-only access.',
     create: 'Create', once: 'Copy and store it now. It will not be shown again:', usage: 'Send it in the request header, for example to read the summary:', copy: 'Copy token', copied: 'Copied', done: 'I saved it',
     delTitle: 'Delete token', delText: 'Delete token {name}? Programs using it lose access immediately.',
   },

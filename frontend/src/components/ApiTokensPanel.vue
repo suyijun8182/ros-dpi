@@ -3,10 +3,10 @@
   <div class="panel">
     <div class="panel-b head">
       <div class="info-bar"><span class="ic">i</span><div><b>{{ t('tokens.title') }}</b><span>{{ t('tokens.info') }}</span></div></div>
-      <div class="sec">{{ t('tokens.list') }}<span class="faint small">{{ list.length }}</span><span class="sp" />
-        <button class="btn sm primary" @click="openAdd">{{ t('tokens.add') }}</button></div>
+      <div class="sec">{{ t('tokens.list') }}<span v-if="list" class="faint small">{{ list.length }}</span><span class="sp" />
+        <button v-if="list?.length" class="btn sm primary" @click="openAdd">{{ t('tokens.add') }}</button></div>
     </div>
-    <div class="tbl-wrap" v-if="list.length">
+    <div class="tbl-wrap" v-if="list?.length">
       <table class="tbl">
         <thead><tr><th>{{ t('tokens.name') }}</th><th class="m-hide">{{ t('tokens.prefix') }}</th><th class="m-hide">{{ t('users.created') }}</th>
           <th>{{ t('tokens.lastUsed') }}</th><th /></tr></thead>
@@ -21,7 +21,11 @@
         </tbody>
       </table>
     </div>
-    <div class="faint small pad" v-else>{{ t('tokens.empty') }}</div>
+    <div v-else-if="list && !err" class="empty">
+      <p>{{ t('tokens.empty') }}</p>
+      <button class="btn sm primary" @click="openAdd">{{ t('tokens.add') }}</button>
+    </div>
+    <div v-else-if="!err" class="empty">{{ t('common.loading') }}</div>
     <div class="err pad" v-if="err">{{ err }}</div>
 
     <Modal :open="!!form" :title="t('tokens.add')" width="520px" @close="closeForm">
@@ -61,7 +65,7 @@ import { ago, datetime } from '../format.js'
 import Modal from './Modal.vue'
 
 const { t } = useI18n()
-const list = ref([])
+const list = ref(null)
 const err = ref('')
 const form = ref(null)
 const formErr = ref('')
@@ -94,6 +98,7 @@ onMounted(load)
 <style scoped>
 .head { display: grid; gap: 14px; padding-bottom: 6px; }
 .pad { padding: 0 18px 14px; }
+.empty p { margin: 0 0 12px; }
 .uf { display: grid; gap: 8px; }
 .uf > label { font-size: 13px; color: var(--muted); margin-top: 4px; }
 .uf p { margin: 0; }
