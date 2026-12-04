@@ -3,7 +3,10 @@
     <div class="page-h">
       <div class="seg tabs" role="tablist">
         <button v-for="k in TABS" :key="k" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="setTab(k)">
-          {{ t('settings.tab.' + (k === 'system' && !isAdmin ? 'account' : k)) }}<span v-if="badge[k]" class="dot bad tdot" /></button>
+          {{ t('settings.tab.' + (k === 'system' && !isAdmin ? 'account' : k)) }}
+          <span v-if="badge[k] && k === 'sources'" class="dot bad tdot" role="img" :aria-label="t('settings.tabAlert')" :title="t('settings.tabAlert')" />
+          <span v-else-if="badge[k]" class="dot bad tdot" />
+        </button>
       </div>
       <span class="sp" />
       <!-- 多站点：RouterOS、LAN / WAN、采集状态、接入向导都是当前站点的 -->

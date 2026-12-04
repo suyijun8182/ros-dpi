@@ -470,6 +470,7 @@ export default {
     quic: 'Also block QUIC (udp/443) for these devices; otherwise apps using QUIC get through', generate: 'Generate', script: 'Commands', undo: 'Undo', copy: 'Copy', copied: 'Copied',
   },
   settings: {
+    tabAlert: 'Some data sources failed to connect',
     appearance: 'Platform appearance', dashboardTitle: 'Dashboard title', dashboardTitleHint: 'Used for all sites in the top-left corner, breadcrumbs and browser title. Up to 64 characters; leave blank to restore ROS-DPI.',
     tab: { status: 'Status', access: 'Setup & check', sources: 'External sources', system: 'Scenario & network', users: 'Users', compliance: 'Logging & retention', account: 'My account' },
     title: 'Settings', network: 'Network', lan: 'LAN ranges', lanHint: 'One per line. Addresses in these ranges are treated as LAN hosts. Ranges on non-WAN router interfaces are added automatically (grey).',

@@ -470,6 +470,7 @@ export default {
     quic: '同时禁止这些设备的 QUIC（udp/443），否则走 QUIC 的应用拦不住', generate: '生成命令', script: '执行命令', undo: '撤销命令', copy: '复制', copied: '已复制',
   },
   settings: {
+    tabAlert: '有数据源连接失败',
     appearance: '平台外观', dashboardTitle: '管理台标题', dashboardTitleHint: '应用于所有站点的左上角、面包屑和浏览器标题。最多 64 个字符，留空恢复 ROS-DPI。',
     tab: { status: '运行状态', access: '接入与自检', sources: '外部数据源', system: '场景与网络', users: '用户管理', compliance: '日志与留存', account: '我的账号' },
     title: '系统设置', network: '网络', lan: 'LAN 网段', lanHint: '每行一个，属于这些网段的地址被视为内网终端。路由器上非 WAN 接口的地址段会自动补充（下方灰色）。',
