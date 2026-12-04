@@ -222,6 +222,7 @@ export default {
   },
   sources: {
     title: '外部数据源', hint: '可选。家里有旁路代理（sing-box）或内网 DNS（MosDNS）时接入，识别会准很多；地址和密钥按你自己的环境填写',
+    grpLogs: '日志接入', grpLogsHint: '读取旁路代理与内网 DNS 的日志，补上路由器看不到的域名', grpLibs: '识别库', grpLibsHint: '没有域名时用 IP 归属与社区共享的结论来识别应用', notSet: '未填写地址，未接入', kIp: 'IP 记忆', kDom: '域名记忆', kDeployed: '全球已部署', kOnline: '在线', kRanges: 'IP 段', kUpdated: '更新于',
     sbWhy: '终端走旁路代理时，代理回给终端的数据常常不经过路由器，路由器只看到代理自己连服务器的加密隧道。接入 Clash API 后，按“哪台终端、哪个域名、多少字节”直接记账，代理隧道本身不再重复计算。',
     sbUrl: 'Clash API 地址（sing-box 的 external_controller）', sbSecret: '密钥（secret）', secretKept: '已设置，不修改请留空', secretNone: '没有设置可留空',
     clearSecret: '清除密钥', proxyIps: '旁路代理自身的 IP', proxyAuto: '留空则使用 {ip}', proxyIpsHint: '这台机器自己连代理服务器的流量会被识别为“旁路代理隧道”；多个用逗号分隔。',

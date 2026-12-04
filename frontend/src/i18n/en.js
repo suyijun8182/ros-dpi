@@ -222,6 +222,7 @@ export default {
   },
   sources: {
     title: 'External sources', hint: 'Optional. Connect a side-router proxy (sing-box) or LAN DNS (MosDNS) for much better identification; fill in your own addresses',
+    grpLogs: 'Log sources', grpLogsHint: 'Read proxy and LAN DNS logs to recover domains the router cannot see', grpLibs: 'Identification libraries', grpLibsHint: 'Identify apps by IP ownership and community results when there is no domain', notSet: 'No address, not connected', kIp: 'IP entries', kDom: 'Domain entries', kDeployed: 'Deployed', kOnline: 'Online', kRanges: 'IP ranges', kUpdated: 'Updated',
     sbWhy: 'When devices use a side-router proxy, replies often bypass the router, which only sees the proxy\'s encrypted tunnel. With the Clash API, traffic is counted per device and domain, and the tunnel itself is not counted twice.',
     sbUrl: 'Clash API address (sing-box external_controller)', sbSecret: 'Secret', secretKept: 'Set; leave empty to keep', secretNone: 'Leave empty if none',
     clearSecret: 'Clear secret', proxyIps: 'Proxy gateway IP', proxyAuto: 'Empty uses {ip}', proxyIpsHint: 'Traffic from this machine to its proxy servers is labeled “Proxy gateway tunnel”; separate several with commas.',
