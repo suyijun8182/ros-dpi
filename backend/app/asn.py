@@ -10,6 +10,7 @@ import gzip
 import hashlib
 import ipaddress
 import os
+import socket
 import threading
 import time
 from array import array
@@ -21,13 +22,28 @@ URL = "https://iptoasn.com/data/ip2asn-combined.tsv.gz"
 MAX_AGE = 86400
 
 
+def _packed_ip(value: str) -> bytes:
+    if ":" in value:
+        # Some inet_pton implementations accept noncanonical embedded IPv4.
+        # ipaddress also accepts scoped IPv6 addresses in legacy files.
+        if "." in value or "%" in value:
+            return ipaddress.IPv6Address(value).packed
+        family = socket.AF_INET6
+    else:
+        family = socket.AF_INET
+    try:
+        return socket.inet_pton(family, value)
+    except (OSError, ValueError):
+        return ipaddress.ip_address(value).packed
+
+
 class AsnDb:
     def __init__(self):
         self.lock = threading.Lock()
         self._file_lock = threading.RLock()
         self._loaded_file = None
-        self._v4 = (array("Q"), array("Q"), array("I"), [])  # starts, ends, asn, 国家
-        self._v6 = ([], [], array("I"), [])
+        self._v4 = (array("I"), array("I"), array("I"), [])  # starts, ends, ASN, 国家
+        self._v6 = (bytearray(), bytearray(), array("I"), [])  # 每个 IPv6 地址占 16 字节
         self.names: dict[int, str] = {}
         self.rows = 0
         self.updated = 0
@@ -57,28 +73,37 @@ class AsnDb:
             return True
 
     def _load(self, path: str, signature) -> None:
-        v4 = (array("Q"), array("Q"), array("I"), [])
-        v6 = ([], [], array("I"), [])
+        v4 = (array("I"), array("I"), array("I"), [])
+        v6 = (bytearray(), bytearray(), array("I"), [])
         names: dict[int, str] = {}
+        labels: dict[str, str] = {}
+        countries: dict[str, str] = {}
         n = 0
         with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
             for line in f:
-                p = line.rstrip("\n").split("\t")
+                p = line.rstrip("\n").split("\t", 5)
                 if len(p) < 5:
                     continue
                 asn = int(p[2]) if p[2].isdigit() else 0
                 if asn == 0:  # 未分配 / 未通告的地址段
                     continue
                 try:
-                    a, b = ipaddress.ip_address(p[0]), ipaddress.ip_address(p[1])
+                    start, end = _packed_ip(p[0]), _packed_ip(p[1])
                 except ValueError:
                     continue
-                t = v4 if a.version == 4 else v6
-                t[0].append(int(a))
-                t[1].append(int(b))
+                if len(start) == 4:
+                    t = v4
+                    t[0].append(int.from_bytes(start, "big"))
+                    # A wider end in a legacy mixed-family row covers up to the IPv4 limit.
+                    t[1].append(min(int.from_bytes(end, "big"), 0xFFFFFFFF))
+                else:
+                    t = v6
+                    t[0].extend(start)
+                    t[1].extend(end.rjust(16, b"\0"))
                 t[2].append(asn)
-                t[3].append(p[3])
-                names.setdefault(asn, p[4])
+                t[3].append(countries.setdefault(p[3], p[3]))
+                if asn not in names:
+                    names[asn] = labels.setdefault(p[4], p[4])
                 n += 1
         with self.lock:
             self._v4, self._v6, self.names, self.rows = v4, v6, names, n
@@ -89,25 +114,35 @@ class AsnDb:
 
     def lookup(self, ip: str) -> tuple[int, str, str] | None:
         """返回 (ASN, 国家代码, 名称)；查不到返回 None"""
-        if not self.rows:
-            return None
-        hit = self._cache.get(ip, False)
+        # Keep the index, names and memoized results from the same load.
+        with self.lock:
+            if not self.rows:
+                return None
+            v4, v6, names, cache = self._v4, self._v6, self.names, self._cache
+        hit = cache.get(ip, False)
         if hit is not False:
             return hit
         try:
             a = ipaddress.ip_address(ip)
         except ValueError:
             return None
-        t = self._v4 if a.version == 4 else self._v6
-        x = int(a)
-        i = bisect_right(t[0], x) - 1
+        if a.version == 4:
+            starts, ends, numbers, countries = v4
+            x = int(a)
+            i = bisect_right(starts, x) - 1
+            matched = i >= 0 and x <= ends[i]
+        else:
+            starts, ends, numbers, countries = v6
+            packed = a.packed
+            i = bisect_right(range(len(numbers)), packed, key=lambda j: starts[j * 16:(j + 1) * 16]) - 1
+            matched = i >= 0 and packed <= ends[i * 16:(i + 1) * 16]
         res = None
-        if i >= 0 and x <= t[1][i]:
-            asn = t[2][i]
-            res = (asn, t[3][i], self.names.get(asn, ""))
-        if len(self._cache) > 200_000:
-            self._cache = {}
-        self._cache[ip] = res
+        if matched:
+            asn = numbers[i]
+            res = (asn, countries[i], names.get(asn, ""))
+        if len(cache) > 200_000:
+            cache.clear()
+        cache[ip] = res
         return res
 
     @staticmethod
