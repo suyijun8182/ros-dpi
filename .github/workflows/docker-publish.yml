@@ -35,6 +35,8 @@ jobs:
         run: |
           pip install -r requirements.txt pytest
           python -m pytest -q tests
+      - name: Backend memory replay
+        run: python scripts/soak_memory.py --minutes 90 --warmup-minutes 30 --flows-per-minute 80 --max-slope-mib-per-hour 20
       - name: Backend dependency audit
         run: |
           pip install pip-audit

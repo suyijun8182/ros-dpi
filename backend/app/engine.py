@@ -1,5 +1,6 @@
 """流量处理核心：流记录 → 判断终端与方向 → 查域名 → 识别应用 → 内存累加 → 定时落库。"""
 import ipaddress
+import os
 import struct
 import threading
 import time
@@ -9,16 +10,17 @@ from sqlalchemy import bindparam, delete, func, insert, select, tuple_, update
 from sqlalchemy.exc import DataError, IntegrityError
 
 from app import timeutil
-from app.classify import GENERIC_APPS, Classifier
+from app.classify import GENERIC_APPS, RULES_FILE, Classifier, active_v2fly_file
 from app.collector.ipfix import FlowDecoder
 from app.collector.tls import SniExtractor, ethernet_ip, ip_ttl
 from app.collector.tzsp import parse_dns_response, tzsp_payload
-from app.config import get_settings
+from app.config import cache_entry_limit, get_settings
 from app import database, hostnames
 from app.database import upsert_add
 from app import dnsmap
 from app.capture import capture
 from app.dnsmap import ConnNames, DnsMap, pick_cname
+from app.memory import estimate_cache_bytes, measure_job
 from app.models import DEFAULT_SITE, RequestLog
 from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, Host, HostDomainDay, OpLog, Setting, TrafficDay,
                         TrafficHour, UnmatchedDay,
@@ -45,6 +47,7 @@ CLEANUP_BATCH = 5000    # 按保留期清理时分批删除，避免大表一次
 
 # 多站点（0.7.0）：所有站点的 Engine 共用一个识别器（识别库、自定义规则只加载一份），访问日志行 ID 也共用一个计数器
 # （各站点的访问写进同一张 access_log，ID 不能撞）
+_classifier_reload_lock = threading.Lock()
 _shared: dict = {"classifier": None}
 _vid_lock = threading.Lock()
 _vid_last = [0]
@@ -141,7 +144,9 @@ class Engine:
         self.auto_nets: list = []        # ros_poller 自动发现的 LAN 前缀（主要是 IPv6 公网前缀）
         self.ip2mac: dict[str, str] = {}  # ARP / IPv6 邻居 / DHCP
         self.mac2name: dict[str, str] = {}
-        self._lan_cache: dict[str, bool] = {}
+        self._lan_cache: OrderedDict[str, bool] = OrderedDict()
+        self._lan_lock = threading.Lock()
+        self._lan_cache_limit = cache_entry_limit(11)
 
         self._buf: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0, 0])
         self._dom: dict[tuple[str, str, str], int] = defaultdict(int)
@@ -210,9 +215,11 @@ class Engine:
 
     # ---------- 配置 ----------
     def set_lan(self, text: str):
-        self.lan_cidrs_text = text
-        self.lan_nets = parse_cidrs(text)
-        self._lan_cache.clear()
+        nets = parse_cidrs(text)
+        with self._lan_lock:
+            self.lan_cidrs_text = text
+            self.lan_nets = nets
+            self._lan_cache.clear()
 
     def set_proxy(self, ips: set, active: bool):
         self.proxy_ips, self.proxy_active = set(ips), active
@@ -225,25 +232,48 @@ class Engine:
         return any(a.version == n.version and a in n for n in self.fakeip_nets)
 
     def set_auto_nets(self, nets: list):
-        if set(map(str, nets)) != set(map(str, self.auto_nets)):
-            self.auto_nets = nets
-            self._lan_cache.clear()
+        with self._lan_lock:
+            if set(nets) != set(self.auto_nets):
+                self.auto_nets = nets
+                self._lan_cache.clear()
 
     def reload_classifier(self):
         """识别库更新后热加载：建好新的识别器再整体替换，替换前后的流量都不会丢"""
-        new = Classifier()
+        with measure_job("reload_classifier"), _classifier_reload_lock:
+            self._reload_classifier()
+
+    def _reload_classifier(self):
         with database.session() as db:
-            rules = db.scalars(select(CustomRule)).all()
+            rules = db.scalars(select(CustomRule).order_by(CustomRule.id)).all()
             for r in rules:
                 db.expunge(r)
-        new.load_custom(rules)
-        with self.lock:
-            _shared["classifier"] = new
-            self.__dict__.pop("_own_classifier", None)
-        # 只对某个站点生效的规则：交给各站点的 Engine
+
         from app.sites import registry
         engines = {e.site: e for e in registry.all()}
         engines.setdefault(self.site, self)
+        files = []
+        active = active_v2fly_file()
+        for path in (RULES_FILE, active):
+            stat = os.stat(path)
+            files.append((path, stat.st_mtime_ns, stat.st_size))
+        signature = (
+            tuple(files),
+            tuple((r.kind, r.pattern, r.app_id, r.app_name, r.category, r.site) for r in rules),
+            tuple(sorted((site, id(e)) for site, e in engines.items())),
+        )
+        if self.__dict__.get("_own_classifier") is None and signature == _shared.get("rule_signature"):
+            return
+        # 流量持续使用旧规则，直到新表构建成功；先释放可重算的缓存。
+        previous = _shared["classifier"]
+        previous.clear_cache()
+        previous_signature = _shared.get("rule_signature")
+        if previous_signature is not None and signature[0] == previous_signature[0]:
+            new = previous.with_custom_rules(rules)
+        else:
+            new = Classifier(extra_file=active, custom_rules=rules)
+        with self.lock:
+            _shared.update(classifier=new, rule_signature=signature)
+            self.__dict__.pop("_own_classifier", None)
         for e in engines.values():
             e.set_site_rules([r for r in rules if r.site == e.site])
 
@@ -255,21 +285,21 @@ class Engine:
     def is_lan(self, ip: str | None) -> bool:
         if not ip or ip in _ZERO:
             return False
-        hit = self._lan_cache.get(ip)
-        if hit is not None:
+        with self._lan_lock:
+            if ip in self._lan_cache:
+                return True
+            try:
+                a = ipaddress.ip_address(ip)
+            except ValueError:
+                return False
+            hit = (a.version == 6 and a.is_link_local) or any(
+                a.version == n.version and a in n for n in self.lan_nets + self.auto_nets
+            )
+            if hit:
+                self._lan_cache[ip] = True
+                if len(self._lan_cache) > self._lan_cache_limit:
+                    self._lan_cache.popitem(last=False)
             return hit
-        try:
-            a = ipaddress.ip_address(ip)
-        except ValueError:
-            return False
-        if a.version == 6 and a.is_link_local:
-            hit = True
-        else:
-            hit = any(a.version == n.version and a in n for n in self.lan_nets + self.auto_nets)
-        if len(self._lan_cache) > 100_000:
-            self._lan_cache.clear()
-        self._lan_cache[ip] = hit
-        return hit
 
     # ---------- 输入 ----------
     def source_allowed(self, addr: str) -> bool:
@@ -900,16 +930,32 @@ class Engine:
             db.commit()
             print(f"[db] 已回填 {len(doms)} 个域名的主域名列", flush=True)
 
+    _memory_tables = ("sessions", "visits", "_closed_visits", "_buf", "_dom", "_ipdest", "_unm",
+                      "_seen")
+
     def memory_counts(self) -> dict:
         """Counts only: no traffic contents or expensive recursive heap traversal."""
         counts = {**self.dns.memory_counts(), **self.names.memory_counts()}
         with self.lock:
             counts.update({name.lstrip("_"): len(getattr(self, name)) for name in
-                           ("sessions", "visits", "_closed_visits", "_buf", "_dom", "_ipdest", "_unm", "_lan_cache")})
+                           self._memory_tables})
         # Classifier is shared across sites unless explicitly overridden.
         classifier = getattr(self.classifier, "_base", self.classifier)
         counts["classifier_cache"] = len(classifier._cache)
+        with self._lan_lock:
+            counts["lan_cache"] = len(self._lan_cache)
         return counts
+
+    def memory_bytes(self) -> dict:
+        sizes = {**self.dns.memory_bytes(), **self.names.memory_bytes()}
+        with self.lock:
+            sizes.update({name.lstrip("_"): estimate_cache_bytes(getattr(self, name))
+                          for name in self._memory_tables})
+        classifier = getattr(self.classifier, "_base", self.classifier)
+        sizes["classifier_cache"] = classifier.cache_bytes()
+        with self._lan_lock:
+            sizes["lan_cache"] = estimate_cache_bytes(self._lan_cache)
+        return sizes
 
     def cleanup_memory(self):
         # 内存表的清理不依赖数据库：安装向导完成前也要做，否则长时间不配置会一直涨

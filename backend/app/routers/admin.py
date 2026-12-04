@@ -15,6 +15,7 @@ from app import database, rulejobs
 from app.database import get_db
 from app.engine import engine, parse_cidrs
 from app import sites
+from app.memory import reclaim_after
 from app.models import DEFAULT_SITE, CustomRule, Setting, Site
 from app.scoping import set_site, site_of
 from app.sites import registry
@@ -255,7 +256,8 @@ def rules_reclassify(request: Request, user: str = Depends(current_user), db: Se
     """按当前规则重算历史分类：规则或识别库升级后，把历史流量搬到新归属（host_domain_day 覆盖的天数）。"""
     from app.reclass import reclassify
     set_site(db, None)        # 重算历史是全站点的
-    res = reclassify(engine, db)
+    with reclaim_after():
+        res = reclassify(engine, db)
     db.commit()
     oplog.log(db, request, user, "reclassify", res)
     return res
@@ -624,7 +626,8 @@ def library_update(request: Request, user: str = Depends(current_user), db: Sess
     try:
         from app.reclass import auto_reclassify
         set_site(db, None)
-        res = auto_reclassify(engine, db)
+        with reclaim_after():
+            res = auto_reclassify(engine, db)
         if res:
             db.commit()
             oplog.log(db, request, user, "reclassify", res)

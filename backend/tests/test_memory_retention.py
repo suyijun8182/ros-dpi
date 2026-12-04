@@ -196,3 +196,76 @@ def test_memory_counts_are_numeric_and_content_free():
     assert counts["conn_names"] == counts["pair_names"] == counts["dns"] == 1
     assert all(isinstance(value, int) for value in counts.values())
     assert "private" not in str(counts)
+
+def test_connection_name_budget_and_lookup_counters(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(memory_budget_mb=1))
+    cache = ConnNames()
+    for i in range(cache.max_pair * 3):
+        cache.add_conn("192.168.88.2", i, f"2001:db8::{i:x}", "shared.example", now=1)
+        assert len(cache.conn) <= cache.max_conn
+        assert len(cache.pair) <= cache.max_pair
+
+    last = cache.max_pair * 3 - 1
+    remote = f"2001:db8::{last:x}"
+    assert cache.lookup("192.168.88.2", last, remote) == ("shared.example", None, "conn")
+    assert cache.lookup("192.168.88.2", last + 1, remote) == ("shared.example", None, "pair")
+    assert cache.lookup("192.168.88.2", 0, "2001:db8::") is None
+    sizes = cache.memory_bytes()
+    assert sizes["conn_names"] <= cache.max_conn * 512
+    assert sizes["pair_names"] <= cache.max_pair * 640
+    assert cache.memory_counts()["conn_names_hits"] == 2
+    assert cache.memory_counts()["conn_names_misses"] == 1
+    assert len({id(value[0]) for value in cache.pair.values()}) == 1
+
+
+def test_classifier_budget_evicts_least_recently_used(monkeypatch):
+    from app import config
+    from app.classify import Classifier
+
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(memory_budget_mb=1))
+    classifier = Classifier()
+
+    def classify(i):
+        return classifier.classify(f"100.64.0.{i}", 6, 443, "www.bilibili.com", None)
+
+    assert classifier.max_cache == 42
+    for i in range(classifier.max_cache):
+        assert classify(i) == "bilibili"
+    assert classify(0) == "bilibili"
+    for i in range(classifier.max_cache, classifier.max_cache * 3):
+        assert classify(0) == classify(i) == "bilibili"
+        assert len(classifier._cache) == classifier.max_cache
+    assert ("100.64.0.0", 6, 443, "www.bilibili.com", None) in classifier._cache
+    assert ("100.64.0.1", 6, 443, "www.bilibili.com", None) not in classifier._cache
+    assert classifier.cache_bytes() <= classifier.max_cache * 1024
+
+
+def test_lan_budget_caches_only_positive_results(monkeypatch):
+    from app import config
+    from app.engine import Engine
+
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(memory_budget_mb=1))
+    instance = Engine()
+    instance.set_lan("192.168.88.0/24")
+    for i in range(1, 4 * instance._lan_cache_limit):
+        assert not instance.is_lan(f"100.64.0.{i}")
+        assert instance.is_lan(f"192.168.88.{i}")
+        assert len(instance._lan_cache) <= instance._lan_cache_limit
+    assert all(ip.startswith("192.168.88.") for ip in instance._lan_cache)
+    assert instance.memory_bytes()["lan_cache"] <= instance._lan_cache_limit * 256
+    assert instance.is_lan("fe80::1")
+    instance.set_lan("192.168.89.0/24")
+    assert not instance.is_lan("192.168.88.1")
+    assert instance.is_lan("192.168.89.1")
+
+
+def test_automatic_cache_budget_uses_physical_memory(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(memory_budget_mb=None))
+    monkeypatch.setattr(config, "physical_memory_mb", lambda: 947)
+    assert config.cache_entry_limit(64) == 473 * 64
+    monkeypatch.setattr(config, "physical_memory_mb", lambda: 65_536)
+    assert config.cache_entry_limit(64) == 1024 * 64

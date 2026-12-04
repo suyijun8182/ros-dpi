@@ -1,5 +1,6 @@
 """debug12：第三方规则库 blackmatrix7（应用级）、Hagezi / UT1（分类级）的识别顺序与权重。"""
 import tracemalloc
+from pathlib import Path
 
 import pytest
 
@@ -135,3 +136,18 @@ def test_category_reload_memory_budget(tmp_path, monkeypatch):
     assert source.category("host-00000042.category.example") == "sample_app"
     # Allow 100 bytes/domain plus 1 MiB overhead for packed hashes and sorting.
     assert peak < count * 100 + 1024 * 1024, f"reload peak: {peak:,} bytes"
+
+def test_skip_unchanged_list_reload(loaded):
+    version = lists.version
+    old_table = lists.cat
+    lists.load()
+    assert lists.version == version
+    assert lists.cat is old_table
+
+    path = Path(lists._dir("hagezi")) / "nsfw.txt"
+    with path.open("a", encoding="utf-8") as f:
+        f.write("new-adult.example\n")
+    lists.load()
+    assert lists.version == version + 1
+    assert lists.category("new-adult.example") == lists.category("adult-test.example")
+    assert lists.category("new-adult.example") is not None

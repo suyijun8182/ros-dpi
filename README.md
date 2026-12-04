@@ -67,6 +67,10 @@ curl -fsSL https://raw.githubusercontent.com/suyijun8182/ros-dpi/main/install.sh
 - 安装时可以用 `ROS_DPI_PORT`（默认 8080）和 `ROS_DPI_DIR`（默认 `/opt/ros-dpi`）指定端口和目录，例如 `curl … | sudo ROS_DPI_PORT=9000 bash`。
 - 服务以 `ros-dpi` 账号运行，不是 root，只能写 `bin/` 和 `data/`。**0.6.23 及以前装的是 root 服务**，重新执行一次安装命令即可迁移，数据和配置原样保留。
 
+一键安装生成的 systemd 服务将 `MemoryHigh` 和 `MemoryMax` 分别设为物理内存的 60% 和 70%，并设置
+`MALLOC_ARENA_MAX=2` 以减少 glibc 分配器的碎片。超过软阈值会触发回收和限速，达到硬上限可能触发服务的 OOM 重启。
+已有安装可以重新运行安装脚本应用这些设置。如需调整，可用 `systemctl edit ros-dpi` 写入服务覆盖配置。
+
 #### 方式二：Docker Compose
 
 **还没有 MySQL**：用 [`docker-compose.with-mysql.yml`](docker-compose.with-mysql.yml)，会一起启动 MySQL 8.4 并自动建库、写好连接，网页上不会出现数据库设置。
@@ -110,6 +114,8 @@ services:
     volumes:
       - ./data:/app/data             # 保存数据库连接配置和识别库，务必保留
 ```
+
+如需限制容器内存，可启用 [docker-compose.yml](docker-compose.yml) 中的 `mem_limit: 700m` 示例，并按主机和其他服务的用量调整。
 
 镜像发布在 Docker Hub（`suyijun8182/ros-dpi`）和 GHCR（`ghcr.io/suyijun8182/ros-dpi`），每次发版都有版本号标签。群晖 / 飞牛 / 威联通在 Container Manager 里新建“项目”，粘贴 compose 即可。
 
@@ -270,6 +276,8 @@ Linux 一键安装写在 `/etc/ros-dpi.env`，Docker 写在 compose 的 `environ
 | `ADMIN_PASSWORD` | 空 | 首次启动时创建 `admin` 的密码；留空则在网页上设置 |
 | `TZ` | `Asia/Shanghai` | 统计用的时区；每周从周一开始 |
 | `HTTP_PORT` / `IPFIX_PORT` / `TZSP_PORT` | 8080 / 2055 / 37008 | 端口 |
+| `MEMORY_BUDGET_MB` | 物理内存的一半，最多 1024 MiB | 用于计算每站点的连接、终端－目的地址及 LAN 缓存的容量，以及共享识别缓存的容量。在容器中可按容器上限显式设置 |
+| `ROSDPI_MEMPROFILE` | `0` | 设为 `1` 时每小时输出 Python 分配热点和上次快照的差值，适合临时诊断 |
 | `DATA_DIR` | `./data` | 数据目录；Docker 里是 `/app/data` |
 | `SECRET_KEY` | 自动生成 | 登录令牌的签名密钥 |
 

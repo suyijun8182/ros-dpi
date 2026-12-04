@@ -15,6 +15,7 @@ from app import database, ros_poller, scoping  # noqa: F401  scoping：注册会
 from app.config import get_settings
 from app.engine import Engine, engine as default_engine
 from app.ros_poller import RosPoller, poller as default_poller
+from app.memory import process_stats, reclaim_memory, rss_bytes
 from app.models import DEFAULT_SITE, Site, UnknownSource
 
 UNKNOWN_DAYS = 7
@@ -241,14 +242,19 @@ class SiteRegistry:
         # The default engine may also be in all(); clean each object only once.
         for e in dict.fromkeys([default_engine, *self.all()]):
             e.cleanup_memory()
+        before = rss_bytes()
+        reclaim_memory()
+        print(f"[memory] trim rss_before_bytes={before} rss_after_bytes={rss_bytes()}", flush=True)
 
     def cleanup(self):
         default_engine.cleanup()            # 内存 + 按保留期清理数据库（全站点共用的表，只做一次）
         for e in self.all():
             if e is not default_engine:
                 e.cleanup(db_too=False)
+        process = process_stats()
         for e in dict.fromkeys([default_engine, *self.all()]):
-            print("[memory] " + json.dumps({"site": e.site, "counts": e.memory_counts()}), flush=True)
+            print("[memory] " + json.dumps({"site": e.site, **process, "counts": e.memory_counts(),
+                                           "estimated_bytes": e.memory_bytes()}), flush=True)
         if database.is_configured():
             with database.session() as db:
                 db.execute(delete(UnknownSource).where(UnknownSource.last_seen < time.time() - UNKNOWN_DAYS * 86400))

@@ -17,9 +17,15 @@
 import ipaddress
 import os
 import re
+import threading
+from copy import copy
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import yaml
+
+from app.config import cache_entry_limit
+from app.memory import estimate_cache_bytes
 
 _Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # 有 libyaml 时快 10 倍（v2fly 规则有几万条）
 
@@ -69,7 +75,7 @@ def _parse_port(spec: str) -> tuple[int, int, int]:
 
 
 class Classifier:
-    def __init__(self, rules_file: str = RULES_FILE, extra_file: str | None = ""):
+    def __init__(self, rules_file: str = RULES_FILE, extra_file: str | None = "", *, custom_rules: list | None = None):
         if extra_file == "":
             extra_file = active_v2fly_file()
         with open(rules_file, encoding="utf-8") as f:
@@ -83,7 +89,17 @@ class Classifier:
         if extra_file and os.path.exists(extra_file):
             with open(extra_file, encoding="utf-8") as f:
                 self._extra = yaml.load(f, Loader=_Loader) or self._extra
-        self.load_custom([])
+        self.max_cache = cache_entry_limit(42)
+        self._cache_lock = threading.Lock()
+        self.load_custom(custom_rules or [])
+
+    def with_custom_rules(self, rules: list):
+        # The source configuration is read-only. Each instance builds and owns
+        # its indexes and result cache before Engine publishes it.
+        new = copy(self)
+        new._cache_lock = threading.Lock()
+        new.load_custom(rules)
+        return new
 
     def load_custom(self, custom_rules: list):
         """custom_rules: CustomRule 行（或同字段的对象）。每次规则变更后整体重建。"""
@@ -137,8 +153,9 @@ class Classifier:
         # 自定义的放前面，优先匹配
         self.nets = custom_nets + self.nets
         self.ports = custom_ports + self.ports
-        self._cache: dict[tuple, str] = {}
-        self._ver = None
+        with self._cache_lock:
+            self._cache: OrderedDict[tuple, str] = OrderedDict()
+            self._ver = None
 
     def _sync_list_apps(self):
         """blackmatrix7 新增的应用（规则运行时下载，见 lists.py；对应关系在 bm7_map.yaml，另有上游新目录自动登记的）。
@@ -221,15 +238,18 @@ class Classifier:
         from app.classify.local import local
         from app.classify.sources import sources as extra
         from app.asn import asndb
-        ver = (extra_lists.version, extra.version, local.version, getattr(asndb, "version", 0))
-        if ver != self._ver:   # 第三方库 / 本地自学习库重新加载过：之前的结果作废
-            self._cache.clear()
-            self._ver = ver
-            self._sync_list_apps()
         key = (remote_ip, proto, port, qname, cname)
-        hit = self._cache.get(key)
-        if hit:
-            return hit
+        with self._cache_lock:
+            ver = (extra_lists.version, extra.version, local.version, getattr(asndb, "version", 0))
+            if ver != self._ver:   # 第三方库 / 本地自学习库重新加载过：之前的结果作废
+                self._cache.clear()
+                self._ver = ver
+                self._sync_list_apps()
+            cache = self._cache
+            hit = cache.get(key)
+            if hit is not None:
+                cache.move_to_end(key)
+                return hit
         app = self.match_domain(qname) or self.match_domain(cname)
         if app is None:
             # 域名自学习（debug17）：本网络实测 + 社区共享的「域名 → 应用」，精确匹配
@@ -282,10 +302,21 @@ class Classifier:
         if app is None:
             app = generic or self.protos.get(proto)
         app = app or UNKNOWN_APP
-        if len(self._cache) > 200_000:
-            self._cache.clear()
-        self._cache[key] = app
+        with self._cache_lock:
+            if self._cache is cache and self._ver == ver:
+                cache[key] = app
+                cache.move_to_end(key)
+                if len(cache) > self.max_cache:
+                    cache.popitem(last=False)
         return app
+
+    def clear_cache(self):
+        with self._cache_lock:
+            self._cache = OrderedDict()
+
+    def cache_bytes(self) -> int:
+        with self._cache_lock:
+            return estimate_cache_bytes(self._cache)
 
     def app_by_label(self, label: str) -> str | None:
         """按名字找应用：sing-box 的规则集名（Telegram0、geosite-netflix）或策略组名（✈️ Telegram）。

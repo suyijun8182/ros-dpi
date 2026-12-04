@@ -19,6 +19,7 @@
 分类列表加起来约 65 万个域名，存成排序的 64 位哈希数组（约 5MB），不存字符串。
 环境变量 BM7_DB / HAGEZI_DB / UT1_DB 可分别关闭（默认开）。
 """
+import filecmp
 import hashlib
 import ipaddress
 import os
@@ -243,6 +244,8 @@ class Lists:
     def __init__(self):
         self.lock = threading.Lock()
         self.version = 0
+        self._load_lock = threading.Lock()
+        self._loaded_files = None
         self.bm7_suffix: dict[str, str] = {}
         self.bm7_full: dict[str, str] = {}
         self.bm7_ips = _Ranges()
@@ -361,7 +364,32 @@ class Lists:
         except OSError:
             return 0
 
+    def _file_signature(self):
+        inputs = []
+        for sid in ("bm7", "hagezi", "ut1"):
+            if not _enabled(sid):
+                continue
+            mapping = tuple(self.map["owner"].items()) if sid == "bm7" else tuple(self._spec(sid))
+            files = []
+            for name, _ in self._files(sid):
+                path = os.path.join(self._dir(sid), name)
+                try:
+                    stat = os.stat(path)
+                    files.append((path, stat.st_mtime_ns, stat.st_size))
+                except FileNotFoundError:
+                    files.append((path, None, None))
+            inputs.append((sid, mapping, tuple(files)))
+        return tuple(inputs)
+
     def load(self):
+        with self._load_lock:
+            signature = self._file_signature()
+            if signature == self._loaded_files:
+                return
+            self._load()
+            self._loaded_files = signature
+
+    def _load(self):
         state = {}
         suffix, full, ips = {}, {}, _Ranges()
         if _enabled("bm7"):
@@ -422,8 +450,7 @@ class Lists:
                 changed = True
         except Exception as e:  # noqa: BLE001  投票失败下次再来，不影响本轮更新
             print(f"[lists] 新规则投票失败：{type(e).__name__}: {e}", flush=True)
-        if changed or not self.state:
-            self.load()
+        self.load()  # Includes local edits; unchanged inputs are cheap to check.
         return changed
 
     def discover(self) -> int:
@@ -553,7 +580,10 @@ class Lists:
                     with open(tmp, "wb") as f:
                         for chunk in r.iter_bytes(1 << 16):
                             f.write(chunk)
-                os.replace(tmp, path)
+                if os.path.exists(path) and filecmp.cmp(tmp, path, shallow=False):
+                    os.remove(tmp)
+                else:
+                    os.replace(tmp, path)
                 return True
             except Exception:  # noqa: BLE001  没有外网时保留旧文件
                 if os.path.exists(tmp):
@@ -608,7 +638,8 @@ class Lists:
 
     def reset(self):
         """测试用：清空内存数据"""
-        with self.lock:
+        with self._load_lock, self.lock:
+            self._loaded_files = None
             self.bm7_suffix, self.bm7_full, self.bm7_ips, self.cat, self.state = {}, {}, _Ranges(), _HashTable(), {}
             self.bm7_ips.build()
             self.version += 1

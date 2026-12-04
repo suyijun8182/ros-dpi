@@ -118,11 +118,13 @@ class LocalDB:
         with self.lock:
             return self.domains.get(name) or self.community_domains.get(name)
 
-    def load_community(self, community: dict[str, str], community_domains: dict[str, str] | None = None):
+    def load_community(self, community: dict[str, str], community_domains: dict[str, str] | None = None,
+                       *, take_ownership: bool = False):
         """社区共享库（debug16/17）：其它部署实例的实测结论，只补本地没有的条目。调用方提交事务"""
+        domains = community_domains if community_domains is not None else {}
         with self.lock:
-            self.community = dict(community)
-            self.community_domains = dict(community_domains or {})
+            self.community = community if take_ownership else dict(community)
+            self.community_domains = domains if take_ownership else dict(domains)
             self.version += 1
 
     def reset(self):
