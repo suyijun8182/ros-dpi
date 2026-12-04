@@ -19,6 +19,7 @@ from app.database import upsert_add
 from app import dnsmap
 from app.capture import capture
 from app.dnsmap import ConnNames, DnsMap, pick_cname
+from app.memory import estimate_cache_bytes, measure_job
 from app.models import DEFAULT_SITE, RequestLog
 from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, Host, HostDomainDay, OpLog, Setting, TrafficDay,
                         TrafficHour, UnmatchedDay,
@@ -231,6 +232,10 @@ class Engine:
 
     def reload_classifier(self):
         """识别库更新后热加载：建好新的识别器再整体替换，替换前后的流量都不会丢"""
+        with measure_job("reload_classifier"):
+            self._reload_classifier()
+
+    def _reload_classifier(self):
         new = Classifier()
         with database.session() as db:
             rules = db.scalars(select(CustomRule)).all()
@@ -900,16 +905,28 @@ class Engine:
             db.commit()
             print(f"[db] 已回填 {len(doms)} 个域名的主域名列", flush=True)
 
+    _memory_tables = ("sessions", "visits", "_closed_visits", "_buf", "_dom", "_ipdest", "_unm",
+                      "_seen", "_lan_cache")
+
     def memory_counts(self) -> dict:
         """Counts only: no traffic contents or expensive recursive heap traversal."""
         counts = {**self.dns.memory_counts(), **self.names.memory_counts()}
         with self.lock:
             counts.update({name.lstrip("_"): len(getattr(self, name)) for name in
-                           ("sessions", "visits", "_closed_visits", "_buf", "_dom", "_ipdest", "_unm", "_lan_cache")})
+                           self._memory_tables})
         # Classifier is shared across sites unless explicitly overridden.
         classifier = getattr(self.classifier, "_base", self.classifier)
         counts["classifier_cache"] = len(classifier._cache)
         return counts
+
+    def memory_bytes(self) -> dict:
+        sizes = {**self.dns.memory_bytes(), **self.names.memory_bytes()}
+        with self.lock:
+            sizes.update({name.lstrip("_"): estimate_cache_bytes(getattr(self, name))
+                          for name in self._memory_tables})
+        classifier = getattr(self.classifier, "_base", self.classifier)
+        sizes["classifier_cache"] = estimate_cache_bytes(classifier._cache)
+        return sizes
 
     def cleanup_memory(self):
         # 内存表的清理不依赖数据库：安装向导完成前也要做，否则长时间不配置会一直涨

@@ -15,6 +15,7 @@ from app import database, ros_poller, scoping  # noqa: F401  scoping：注册会
 from app.config import get_settings
 from app.engine import Engine, engine as default_engine
 from app.ros_poller import RosPoller, poller as default_poller
+from app.memory import process_stats
 from app.models import DEFAULT_SITE, Site, UnknownSource
 
 UNKNOWN_DAYS = 7
@@ -247,8 +248,10 @@ class SiteRegistry:
         for e in self.all():
             if e is not default_engine:
                 e.cleanup(db_too=False)
+        process = process_stats()
         for e in dict.fromkeys([default_engine, *self.all()]):
-            print("[memory] " + json.dumps({"site": e.site, "counts": e.memory_counts()}), flush=True)
+            print("[memory] " + json.dumps({"site": e.site, **process, "counts": e.memory_counts(),
+                                           "estimated_bytes": e.memory_bytes()}), flush=True)
         if database.is_configured():
             with database.session() as db:
                 db.execute(delete(UnknownSource).where(UnknownSource.last_seen < time.time() - UNKNOWN_DAYS * 86400))

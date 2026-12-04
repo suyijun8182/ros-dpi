@@ -1,5 +1,6 @@
 import asyncio
 import os
+import tracemalloc
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 
@@ -13,6 +14,7 @@ from app.asn import asndb
 from app.collector import start_listeners
 from app.config import get_settings
 from app.engine import engine
+from app.memory import MemoryProfile, measure_job
 from app.models import Setting
 from app.sites import registry
 from app import audit  # noqa: F401  挂上审计（engine.audit）
@@ -31,10 +33,11 @@ FRONTEND_DIR = os.environ.get("FRONTEND_DIR", os.path.join(os.path.dirname(__fil
 
 def _safe(fn, name):
     def run():
-        try:
-            fn()
-        except Exception as e:  # noqa: BLE001
-            print(f"[job] {name} 失败：{type(e).__name__}: {e}")
+        with measure_job(name):
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                print(f"[job] {name} 失败：{type(e).__name__}: {e}")
     return run
 
 
@@ -137,6 +140,10 @@ def _reconnect():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
+    profile = MemoryProfile() if os.environ.get("ROSDPI_MEMPROFILE") == "1" else None
+    own_tracing = profile is not None and not tracemalloc.is_tracing()
+    if own_tracing:
+        tracemalloc.start(25)
     ros_poller.apply({})
     database.add_ready_hook(_on_db_ready)
     if database.configured_url():
@@ -147,6 +154,9 @@ async def lifespan(app: FastAPI):
 
     transports = await start_listeners(registry, s.ipfix_port, s.tzsp_port)
     sched = BackgroundScheduler(timezone=s.tz)
+    if profile is not None:
+        sched.add_job(_safe(profile.report, "memprofile"), "interval", hours=1,
+                      max_instances=1, coalesce=True)
     sched.add_job(_safe(registry.flush, "flush"), "cron", second=0, max_instances=1, coalesce=True)
     sched.add_job(_safe(audit.auditor.flush_deferred, "notify-deferred"), "cron", second=30, max_instances=1, coalesce=True)
     sched.add_job(_safe(registry.cleanup, "cleanup"), "cron", minute=17, max_instances=1)
@@ -209,6 +219,8 @@ async def lifespan(app: FastAPI):
     from app.capture import capture
     _safe(capture.stop, "capture")()   # 正在抓包采样：收尾写好 pcap 和识别结果
     _safe(lambda: registry.flush(final=True), "flush")()  # 关闭前把还没结束的访问也写进访问日志
+    if own_tracing:
+        tracemalloc.stop()
 
 
 app = FastAPI(title="ROS-DPI", version=__version__, lifespan=lifespan)

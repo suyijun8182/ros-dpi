@@ -8,6 +8,8 @@ import time
 from collections import OrderedDict
 from itertools import islice
 
+from app.memory import estimate_cache_bytes
+
 MIN_KEEP = 6 * 3600
 MAX_KEEP = 48 * 3600
 MAX_ENTRIES = 300_000
@@ -116,6 +118,10 @@ class DnsMap:
         with self._lock:
             return {"dns": len(self._d), "dns_dirty": len(self.dirty)}
 
+    def memory_bytes(self) -> dict:
+        with self._lock:
+            return {"dns": estimate_cache_bytes(self._d), "dns_dirty": estimate_cache_bytes(self.dirty)}
+
 
 class ConnNames:
     """更精确的 域名 对应关系（只在内存里，重启后由新的握手 / DNS 查询重新建立）：
@@ -183,3 +189,7 @@ class ConnNames:
     def memory_counts(self) -> dict:
         with self._lock:
             return {"conn_names": len(self.conn), "pair_names": len(self.pair)}
+
+    def memory_bytes(self) -> dict:
+        with self._lock:
+            return {"conn_names": estimate_cache_bytes(self.conn), "pair_names": estimate_cache_bytes(self.pair)}
