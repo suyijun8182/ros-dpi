@@ -7,6 +7,7 @@ services:
     image: suyijun8182/ros-dpi:latest        # 也可用 ghcr.io/suyijun8182/ros-dpi:latest
     container_name: ros-dpi
     restart: unless-stopped
+    # mem_limit: 700m       # 示例：约 1 GiB 的小主机，按可用内存和其他服务的用量调整
     ports:
       - "8080:8080/tcp"     # Web 界面；只想让内网访问可写成 "192.168.88.10:8080:8080/tcp"（绑定本机内网 IP）
       - "2055:2055/udp"     # IPFIX / NetFlow：RouterOS Traffic Flow 发到这里

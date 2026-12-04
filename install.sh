@@ -95,6 +95,10 @@ chmod 600 "$ENV_FILE"
 
 # 以专用账号运行。一键自更新只需要写 $DIR/bin，重启靠进程退出后 Restart=always 拉起，不需要 systemctl 权限；
 # 环境文件由 systemd 以 root 读取，服务账号本身读不到（chmod 600 root）
+# /proc/meminfo 报告物理内存（KiB），按字节写入 systemd，避免小内存主机的取整误差。
+MEM_TOTAL_KIB=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo)
+MEM_HIGH=$((MEM_TOTAL_KIB * 1024 * 60 / 100))
+MEM_MAX=$((MEM_TOTAL_KIB * 1024 * 70 / 100))
 cat > /etc/systemd/system/ros-dpi.service <<UNIT
 [Unit]
 Description=ROS-DPI 终端流量与应用统计
@@ -107,7 +111,10 @@ Group=$SVC_USER
 WorkingDirectory=$DIR
 Environment=HTTP_PORT=$PORT
 Environment=DATA_DIR=$DIR/data
+Environment=MALLOC_ARENA_MAX=2
 EnvironmentFile=-$ENV_FILE
+MemoryHigh=$MEM_HIGH
+MemoryMax=$MEM_MAX
 ExecStart=$BIN
 Restart=always
 RestartSec=3
