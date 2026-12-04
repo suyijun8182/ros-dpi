@@ -1,36 +1,42 @@
 <template>
   <!-- 日志与留存：Syslog 外发、各类数据的保留天数、数据库占用（参照深信服 AC 的日志中心 / 合规要求） -->
   <div v-if="c" class="grid g2 cp">
-    <div class="panel">
-      <div class="panel-h"><h2>{{ t('cp.syslog') }}</h2><span class="sp" />
-        <label class="sw" :title="t('nc.enable')"><input type="checkbox" v-model="c.syslog.enabled" :aria-label="t('cp.syslog')" /><span /></label></div>
-      <div class="panel-b form">
-        <div class="faint small">{{ t('cp.syslogHint') }}</div>
-        <div class="row">
-          <input class="input grow addr" v-model="c.syslog.host" :placeholder="t('cp.host')" :aria-label="t('cp.host')" />
-          <input class="input w num" type="number" min="1" max="65535" v-model.number="c.syslog.port" :aria-label="t('cp.port')" />
-          <select class="input w" v-model="c.syslog.proto" :aria-label="t('cp.proto')"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
+    <div class="grid">
+      <div class="panel">
+        <div class="panel-h"><h2>{{ t('cp.syslog') }}</h2><span class="sp" />
+          <label class="sw" :title="t('nc.enable')"><input type="checkbox" v-model="c.syslog.enabled" :aria-label="t('cp.syslog')" /><span /></label></div>
+        <div class="panel-b form">
+          <div class="faint small">{{ t('cp.syslogHint') }}</div>
+          <div class="row">
+            <input class="input grow addr" v-model="c.syslog.host" :placeholder="t('cp.host')" :aria-label="t('cp.host')" />
+            <input class="input w num" type="number" min="1" max="65535" v-model.number="c.syslog.port" :aria-label="t('cp.port')" />
+            <select class="input w" v-model="c.syslog.proto" :aria-label="t('cp.proto')"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
+          </div>
+          <div class="row">
+            <label class="chk"><input type="checkbox" v-model="c.syslog.access" /> {{ t('cp.sendAccess') }}</label>
+            <label class="chk"><input type="checkbox" v-model="c.syslog.events" /> {{ t('cp.sendEvents') }}</label>
+          </div>
+          <div class="faint small">{{ t('cp.format') }}</div>
+          <div class="row"><button class="btn sm" @click="test" :disabled="!c.syslog.host">{{ t('nc.test') }}</button>
+            <span class="small" :class="msgOk ? 'okc' : 'err'" v-if="msg">{{ msg }}</span><span class="sp" />
+            <button class="btn sm primary" @click="save('syslog')">{{ saved === 'syslog' ? t('common.saved') : t('common.save') }}</button></div>
         </div>
-        <div class="row">
-          <label class="chk"><input type="checkbox" v-model="c.syslog.access" /> {{ t('cp.sendAccess') }}</label>
-          <label class="chk"><input type="checkbox" v-model="c.syslog.events" /> {{ t('cp.sendEvents') }}</label>
+      </div>
+      <div class="panel">
+        <div class="panel-h"><h2>{{ t('cp.retention') }}</h2></div>
+        <div class="panel-b form">
+          <div class="faint small">{{ t('cp.retentionHint') }}</div>
+          <div class="ret">
+            <label v-for="k in KEYS" :key="k">{{ t('cp.r.' + k) }}
+              <span><input class="input num" type="number" min="1" v-model.number="c.retention[k]" /> {{ t('cp.days') }}</span></label>
+          </div>
+          <div class="row"><span class="sp" /><button class="btn sm primary" @click="save('retention')">{{ saved === 'retention' ? t('common.saved') : t('common.save') }}</button></div>
         </div>
-        <div class="faint small">{{ t('cp.format') }}</div>
-        <div class="row"><button class="btn sm" @click="test" :disabled="!c.syslog.host">{{ t('nc.test') }}</button>
-          <span class="small" :class="msgOk ? 'okc' : 'err'" v-if="msg">{{ msg }}</span><span class="sp" />
-          <button class="btn sm primary" @click="save('syslog')">{{ saved === 'syslog' ? t('common.saved') : t('common.save') }}</button></div>
       </div>
     </div>
     <div class="panel">
-      <div class="panel-h"><h2>{{ t('cp.retention') }}</h2></div>
-      <div class="panel-b form">
-        <div class="faint small">{{ t('cp.retentionHint') }}</div>
-        <div class="ret">
-          <label v-for="k in KEYS" :key="k">{{ t('cp.r.' + k) }}
-            <span><input class="input num" type="number" min="1" v-model.number="c.retention[k]" /> {{ t('cp.days') }}</span></label>
-        </div>
-        <div class="row"><span class="sp" /><button class="btn sm primary" @click="save('retention')">{{ saved === 'retention' ? t('common.saved') : t('common.save') }}</button></div>
-        <div class="sec">{{ t('cp.usage') }}<span class="faint small" v-if="c.usage.total">{{ bytes(c.usage.total) }}</span></div>
+      <div class="panel-h"><h2>{{ t('cp.usage') }}</h2><span class="faint small" v-if="c.usage.total">{{ bytes(c.usage.total) }}</span></div>
+      <div class="panel-b tbl-wrap">
         <table class="tbl mini">
           <thead><tr><th>{{ t('cp.table') }}</th><th class="r">{{ t('cp.rows') }}</th><th class="r" v-if="c.usage.dialect !== 'sqlite'">{{ t('cp.size') }}</th></tr></thead>
           <tbody><tr v-for="x in c.usage.tables.slice(0, 10)" :key="x.table"><td class="addr small">{{ x.table }}</td>
@@ -80,6 +86,8 @@ onMounted(load)
 
 <style scoped>
 .cp { align-items: start; }
+.cp > .grid { grid-template-columns: minmax(0, 1fr); }
+.cp > .err { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .form { display: grid; gap: 10px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row .sp { flex: 1; }
@@ -91,7 +99,9 @@ onMounted(load)
 .ret label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .ret span { display: flex; gap: 6px; align-items: center; color: var(--ink); }
 .ret input { width: 90px; }
+.mini { width: 100%; }
 .mini td, .mini th { padding: 6px 8px; }
+.mini td:first-child { white-space: normal; overflow-wrap: anywhere; }
 .sw { position: relative; width: 38px; height: 22px; flex: none; cursor: pointer; }
 .sw input { opacity: 0; width: 0; height: 0; }
 .sw span { position: absolute; inset: 0; background: var(--line-strong); border-radius: 11px; transition: background .15s; }
