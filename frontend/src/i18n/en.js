@@ -222,6 +222,7 @@ export default {
   },
   sources: {
     title: 'External sources', hint: 'Optional. Connect a side-router proxy (sing-box) or LAN DNS (MosDNS) for much better identification; fill in your own addresses',
+    grpLogs: 'Log sources', grpLogsHint: 'Read proxy and LAN DNS logs to recover domains the router cannot see', grpLibs: 'Identification libraries', grpLibsHint: 'Identify apps by IP ownership and community results when there is no domain', notSet: 'No address, not connected', kIp: 'IP entries', kDom: 'Domain entries', kDeployed: 'Deployed', kOnline: 'Online', kRanges: 'IP ranges', kUpdated: 'Updated',
     sbWhy: 'When devices use a side-router proxy, replies often bypass the router, which only sees the proxy\'s encrypted tunnel. With the Clash API, traffic is counted per device and domain, and the tunnel itself is not counted twice.',
     sbUrl: 'Clash API address (sing-box external_controller)', sbSecret: 'Secret', secretKept: 'Set; leave empty to keep', secretNone: 'Leave empty if none',
     clearSecret: 'Clear secret', proxyIps: 'Proxy gateway IP', proxyAuto: 'Empty uses {ip}', proxyIpsHint: 'Traffic from this machine to its proxy servers is labeled “Proxy gateway tunnel”; separate several with commas.',
@@ -344,7 +345,7 @@ export default {
   },
   tokens: {
     title: 'API tokens', info: 'Read-only tokens for Home Assistant and other programs. They never expire and stop working as soon as you delete them. The token is shown only once, when you create it.',
-    list: 'Tokens', add: 'New token', name: 'Name', namePh: 'e.g. Home Assistant', prefix: 'Starts with', lastUsed: 'Last used', empty: 'No API tokens yet.',
+    list: 'Tokens', add: 'New token', name: 'Name', namePh: 'e.g. Home Assistant', prefix: 'Starts with', lastUsed: 'Last used', empty: 'No API tokens yet. Create one to give apps like Home Assistant ongoing read-only access.',
     create: 'Create', once: 'Copy and store it now. It will not be shown again:', usage: 'Send it in the request header, for example to read the summary:', copy: 'Copy token', copied: 'Copied', done: 'I saved it',
     delTitle: 'Delete token', delText: 'Delete token {name}? Programs using it lose access immediately.',
   },
@@ -455,8 +456,9 @@ export default {
     },
   },
   cp: {
+    testDisabled: 'Enable Syslog forwarding before testing.',
     syslog: 'Syslog forwarding', syslogHint: 'Sends the access log and audit events to a log platform (Graylog, ELK, a SIEM…) as they happen: one line per visit when it ends.',
-    host: 'Server', port: 'Port', proto: 'Protocol', sendAccess: 'Access log', sendEvents: 'Audit events',
+    host: 'Server address', port: 'Port', proto: 'Protocol', sendAccess: 'Access log', sendEvents: 'Audit events',
     format: 'Format: RFC 5424 with key=value fields such as device, ip, user, dest, app, up, down.',
     retention: 'Retention', retentionHint: 'Values set here override the RETENTION_*_DAYS environment variables. Chinese regulations (MPS Order 82) require at least 60 days of access logs.', days: 'days',
     r: { log: 'Access log', event: 'Audit events & operation log', minute: 'Per-minute detail', hour: 'Hourly totals', day: 'Daily totals', domain: 'Domain detail' },
@@ -469,6 +471,7 @@ export default {
     quic: 'Also block QUIC (udp/443) for these devices; otherwise apps using QUIC get through', generate: 'Generate', script: 'Commands', undo: 'Undo', copy: 'Copy', copied: 'Copied',
   },
   settings: {
+    tabAlert: 'Some data sources failed to connect',
     appearance: 'Platform appearance', dashboardTitle: 'Dashboard title', dashboardTitleHint: 'Used for all sites in the top-left corner, breadcrumbs and browser title. Up to 64 characters; leave blank to restore ROS-DPI.',
     tab: { status: 'Status', access: 'Setup & check', sources: 'External sources', system: 'Scenario & network', users: 'Users', compliance: 'Logging & retention', account: 'My account' },
     title: 'Settings', network: 'Network', lan: 'LAN ranges', lanHint: 'One per line. Addresses in these ranges are treated as LAN hosts. Ranges on non-WAN router interfaces are added automatically (grey).',

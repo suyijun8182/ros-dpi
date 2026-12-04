@@ -222,6 +222,7 @@ export default {
   },
   sources: {
     title: '外部数据源', hint: '可选。家里有旁路代理（sing-box）或内网 DNS（MosDNS）时接入，识别会准很多；地址和密钥按你自己的环境填写',
+    grpLogs: '日志接入', grpLogsHint: '读取旁路代理与内网 DNS 的日志，补上路由器看不到的域名', grpLibs: '识别库', grpLibsHint: '没有域名时用 IP 归属与社区共享的结论来识别应用', notSet: '未填写地址，未接入', kIp: 'IP 记忆', kDom: '域名记忆', kDeployed: '全球已部署', kOnline: '在线', kRanges: 'IP 段', kUpdated: '更新于',
     sbWhy: '终端走旁路代理时，代理回给终端的数据常常不经过路由器，路由器只看到代理自己连服务器的加密隧道。接入 Clash API 后，按“哪台终端、哪个域名、多少字节”直接记账，代理隧道本身不再重复计算。',
     sbUrl: 'Clash API 地址（sing-box 的 external_controller）', sbSecret: '密钥（secret）', secretKept: '已设置，不修改请留空', secretNone: '没有设置可留空',
     clearSecret: '清除密钥', proxyIps: '旁路代理自身的 IP', proxyAuto: '留空则使用 {ip}', proxyIpsHint: '这台机器自己连代理服务器的流量会被识别为“旁路代理隧道”；多个用逗号分隔。',
@@ -344,7 +345,7 @@ export default {
   },
   tokens: {
     title: 'API 令牌', info: '给 Home Assistant 等外部程序长期读取数据用：只读、不过期，删除后立即失效。令牌原文只在创建时显示一次。',
-    list: '令牌列表', add: '新建令牌', name: '名称', namePh: '例如 Home Assistant', prefix: '令牌开头', lastUsed: '最近使用', empty: '还没有 API 令牌。',
+    list: '令牌列表', add: '新建令牌', name: '名称', namePh: '例如 Home Assistant', prefix: '令牌开头', lastUsed: '最近使用', empty: '还没有 API 令牌。创建后可让 Home Assistant 等外部程序长期读取数据。',
     create: '创建', once: '请现在复制保存，关掉后就看不到了：', usage: '在请求头里带上令牌即可，例如读取首页汇总：', copy: '复制令牌', copied: '已复制', done: '我已保存',
     delTitle: '删除令牌', delText: '确定删除令牌 {name}？用它的程序会立即读不到数据。',
   },
@@ -455,6 +456,7 @@ export default {
     },
   },
   cp: {
+    testDisabled: '先打开 Syslog 外发才能测试',
     syslog: 'Syslog 外发', syslogHint: '把访问日志和审计事件实时发到日志平台（Graylog、ELK、日志审计系统等），一次访问结束时发一条。',
     host: '服务器地址', port: '端口', proto: '协议', sendAccess: '访问日志', sendEvents: '审计事件',
     format: '格式：RFC 5424，正文为 key=value，例如 device、ip、user、dest、app、up、down。',
@@ -469,6 +471,7 @@ export default {
     quic: '同时禁止这些设备的 QUIC（udp/443），否则走 QUIC 的应用拦不住', generate: '生成命令', script: '执行命令', undo: '撤销命令', copy: '复制', copied: '已复制',
   },
   settings: {
+    tabAlert: '有数据源连接失败',
     appearance: '平台外观', dashboardTitle: '管理台标题', dashboardTitleHint: '应用于所有站点的左上角、面包屑和浏览器标题。最多 64 个字符，留空恢复 ROS-DPI。',
     tab: { status: '运行状态', access: '接入与自检', sources: '外部数据源', system: '场景与网络', users: '用户管理', compliance: '日志与留存', account: '我的账号' },
     title: '系统设置', network: '网络', lan: 'LAN 网段', lanHint: '每行一个，属于这些网段的地址被视为内网终端。路由器上非 WAN 接口的地址段会自动补充（下方灰色）。',

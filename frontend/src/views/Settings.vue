@@ -3,7 +3,10 @@
     <div class="page-h">
       <div class="seg tabs" role="tablist">
         <button v-for="k in TABS" :key="k" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="setTab(k)">
-          {{ t('settings.tab.' + (k === 'system' && !isAdmin ? 'account' : k)) }}<span v-if="badge[k]" class="dot bad tdot" /></button>
+          {{ t('settings.tab.' + (k === 'system' && !isAdmin ? 'account' : k)) }}
+          <span v-if="badge[k] && k === 'sources'" class="dot bad tdot" role="img" :aria-label="t('settings.tabAlert')" :title="t('settings.tabAlert')" />
+          <span v-else-if="badge[k]" class="dot bad tdot" />
+        </button>
       </div>
       <span class="sp" />
       <!-- 多站点：RouterOS、LAN / WAN、采集状态、接入向导都是当前站点的 -->
@@ -99,126 +102,152 @@
       <div class="panel-h"><h2>{{ t('sources.title') }}</h2><span class="faint small">{{ t('sources.hint') }}</span></div>
       <div class="panel-b src">
         <form class="src-form" @submit.prevent="saveSources">
-          <div class="src-box site-box" v-if="siteState.multi">
+          <div class="src-card site-box" v-if="siteState.multi">
             <div class="sec">{{ t('sites.integrationsSite') }}</div>
             <p class="faint small">{{ t('sites.integrationsHint') }}</p>
             <select class="input" v-model="src.integrations_site">
               <option v-for="x in siteState.list" :key="x.slug" :value="x.slug">{{ x.name }}</option>
             </select>
           </div>
-          <div class="src-box">
-            <div class="sec">sing-box / Clash API<span class="sp" />
-              <span v-if="sys && sys.singbox.enabled" class="pill" :class="sys.singbox.ok ? 'ok' : 'bad'">{{ sys.singbox.ok ? t('sources.connected') : t('sources.failed') }}</span>
-              <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
-            <p class="faint small">{{ t('sources.sbWhy') }}</p>
-            <label for="sb-url">{{ t('sources.sbUrl') }}</label>
-            <input id="sb-url" class="input addr" v-model.trim="src.singbox_url" placeholder="http://192.168.1.2:9090" autocomplete="off" />
-            <label for="sb-secret">{{ t('sources.sbSecret') }}</label>
-            <div class="row">
-              <input id="sb-secret" class="input" type="password" v-model="src.singbox_secret" autocomplete="new-password"
-                     :placeholder="s.integrations.has_secret ? t('sources.secretKept') : t('sources.secretNone')" />
-              <button v-if="s.integrations.has_secret" type="button" class="btn sm" @click="clearSecret">{{ t('sources.clearSecret') }}</button>
-            </div>
-            <label for="sb-ips">{{ t('sources.proxyIps') }}</label>
-            <input id="sb-ips" class="input addr" v-model.trim="src.proxy_ips" :placeholder="s.integrations.proxy_auto ? t('sources.proxyAuto', { ip: s.integrations.proxy_auto }) : '192.168.1.2'" />
-            <div class="faint small">{{ t('sources.proxyIpsHint') }}</div>
-            <div v-if="sys && sys.singbox.enabled" class="st small">
-              <span>{{ t('settings.last') }} {{ ago(sys.singbox.last) }}</span>
-              <span v-if="sys.singbox.version">{{ sys.singbox.version }}</span>
-              <span>{{ t('sources.conns', { n: sys.singbox.conns }) }}</span>
-              <span>{{ t('sources.counted', { b: bytes(sys.singbox.bytes) }) }}</span>
-              <span class="err" v-if="sys.singbox.error">{{ sys.singbox.error }}</span>
-            </div>
+
+          <div class="grp"><h3>{{ t('sources.grpLogs') }}</h3><span class="faint small">{{ t('sources.grpLogsHint') }}</span></div>
+          <div class="src-grid">
+            <section class="src-card">
+              <div class="sec">sing-box / Clash API<span class="sp" />
+                <span v-if="sys && sys.singbox.enabled" class="pill" :class="sys.singbox.ok ? 'ok' : 'bad'">{{ sys.singbox.ok ? t('sources.connected') : t('sources.failed') }}</span>
+                <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
+              <p class="why" tabindex="0">{{ t('sources.sbWhy') }}</p>
+              <label for="sb-url">{{ t('sources.sbUrl') }}</label>
+              <input id="sb-url" class="input addr" v-model.trim="src.singbox_url" placeholder="http://192.168.1.2:9090" autocomplete="off" />
+              <label for="sb-secret">{{ t('sources.sbSecret') }}</label>
+              <div class="row">
+                <input id="sb-secret" class="input" type="password" v-model="src.singbox_secret" autocomplete="new-password"
+                       :placeholder="s.integrations.has_secret ? t('sources.secretKept') : t('sources.secretNone')" />
+                <button v-if="s.integrations.has_secret" type="button" class="btn sm" @click="clearSecret">{{ t('sources.clearSecret') }}</button>
+              </div>
+              <label for="sb-ips">{{ t('sources.proxyIps') }}</label>
+              <input id="sb-ips" class="input addr" v-model.trim="src.proxy_ips" :placeholder="s.integrations.proxy_auto ? t('sources.proxyAuto', { ip: s.integrations.proxy_auto }) : '192.168.1.2'" />
+              <div class="hint">{{ t('sources.proxyIpsHint') }}</div>
+              <div class="st" v-if="sys && sys.singbox.enabled">
+                <span>{{ t('settings.last') }} {{ ago(sys.singbox.last) }}</span>
+                <span v-if="sys.singbox.version">{{ sys.singbox.version }}</span>
+                <span>{{ t('sources.conns', { n: sys.singbox.conns }) }}</span>
+                <span>{{ t('sources.counted', { b: bytes(sys.singbox.bytes) }) }}</span>
+                <div class="st-err" v-if="sys.singbox.error">{{ sys.singbox.error }}</div>
+              </div>
+              <div class="st" v-else>{{ t('sources.notSet') }}</div>
+            </section>
+
+            <section class="src-card">
+              <div class="sec">AdGuard Home<span class="sp" />
+                <span v-if="sys && sys.adguard && sys.adguard.enabled" class="pill" :class="sys.adguard.ok ? 'ok' : 'bad'">{{ sys.adguard.ok ? t('sources.connected') : t('sources.failed') }}</span>
+                <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
+              <p class="why" tabindex="0">{{ t('sources.agWhy') }}</p>
+              <label for="ag-url">{{ t('sources.agUrl') }}</label>
+              <input id="ag-url" class="input addr" v-model.trim="src.adguard_url" placeholder="http://192.168.9.2:3000" autocomplete="off" />
+              <div class="pair2">
+                <div>
+                  <label for="ag-user">{{ t('sources.agUser') }}</label>
+                  <input id="ag-user" class="input" v-model.trim="src.adguard_username" autocomplete="off" />
+                </div>
+                <div>
+                  <label for="ag-password">{{ t('sources.agPassword') }}</label>
+                  <div class="row">
+                    <input id="ag-password" class="input" type="password" v-model="src.adguard_password" autocomplete="new-password"
+                           :placeholder="s.integrations.has_adguard_password ? t('sources.agKept') : t('sources.agNone')" />
+                    <button v-if="s.integrations.has_adguard_password" type="button" class="btn sm" @click="clearAdguardPassword">{{ t('sources.agClear') }}</button>
+                  </div>
+                </div>
+              </div>
+              <div class="hint">{{ t('sources.agHint') }}</div>
+              <div class="st" v-if="sys && sys.adguard && sys.adguard.enabled">
+                <span>{{ t('settings.last') }} {{ ago(sys.adguard.last) }}</span>
+                <span>{{ t('sources.answers', { n: sys.adguard.answers.toLocaleString() }) }}</span>
+                <div class="st-err" v-if="sys.adguard.error">{{ sys.adguard.error }}</div>
+              </div>
+              <div class="st" v-else>{{ t('sources.notSet') }}</div>
+            </section>
+
+            <section class="src-card">
+              <div class="sec">MosDNS<span class="sp" />
+                <span v-if="sys && sys.mosdns.enabled" class="pill" :class="sys.mosdns.ok ? 'ok' : 'bad'">{{ sys.mosdns.ok ? t('sources.connected') : t('sources.failed') }}</span>
+                <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
+              <p class="why" tabindex="0">{{ t('sources.mdWhy') }}</p>
+              <label for="md-url">{{ t('sources.mdUrl') }}</label>
+              <input id="md-url" class="input addr" v-model.trim="src.mosdns_url" placeholder="http://192.168.1.3:9099" autocomplete="off" />
+              <div class="st" v-if="sys && sys.mosdns.enabled">
+                <span>{{ t('settings.last') }} {{ ago(sys.mosdns.last) }}</span>
+                <span>{{ t('sources.answers', { n: sys.mosdns.answers.toLocaleString() }) }}</span>
+                <div class="st-err" v-if="sys.mosdns.error">{{ sys.mosdns.error }}</div>
+              </div>
+              <div class="st" v-else>{{ t('sources.notSet') }}</div>
+            </section>
+
+            <section class="src-card">
+              <div class="sec">LocalDNS<span class="sp" />
+                <span v-if="sys && sys.localdns && sys.localdns.enabled" class="pill" :class="sys.localdns.ok ? 'ok' : 'bad'">{{ sys.localdns.ok ? t('sources.connected') : t('sources.failed') }}</span>
+                <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
+              <p class="why" tabindex="0">{{ t('sources.ldWhy') }}</p>
+              <label for="ld-url">{{ t('sources.ldUrl') }}</label>
+              <input id="ld-url" class="input addr" v-model.trim="src.localdns_url" placeholder="http://192.168.88.248:9099" autocomplete="off" />
+              <div class="st" v-if="sys && sys.localdns && sys.localdns.enabled">
+                <span>{{ t('settings.last') }} {{ ago(sys.localdns.last) }}</span>
+                <span>{{ t('sources.answers', { n: sys.localdns.answers.toLocaleString() }) }}</span>
+                <div class="st-err" v-if="sys.localdns.error">{{ sys.localdns.error }}</div>
+              </div>
+              <div class="st" v-else>{{ t('sources.notSet') }}</div>
+            </section>
           </div>
-          <div class="src-box">
-            <div class="sec">MosDNS<span class="sp" />
-              <span v-if="sys && sys.mosdns.enabled" class="pill" :class="sys.mosdns.ok ? 'ok' : 'bad'">{{ sys.mosdns.ok ? t('sources.connected') : t('sources.failed') }}</span>
-              <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
-            <p class="faint small">{{ t('sources.mdWhy') }}</p>
-            <label for="md-url">{{ t('sources.mdUrl') }}</label>
-            <input id="md-url" class="input addr" v-model.trim="src.mosdns_url" placeholder="http://192.168.1.3:9099" autocomplete="off" />
-            <div v-if="sys && sys.mosdns.enabled" class="st small">
-              <span>{{ t('settings.last') }} {{ ago(sys.mosdns.last) }}</span>
-              <span>{{ t('sources.answers', { n: sys.mosdns.answers.toLocaleString() }) }}</span>
-              <span class="err" v-if="sys.mosdns.error">{{ sys.mosdns.error }}</span>
-            </div>
-            <div class="sec asn">{{ t('sources.asn') }}<span class="sp" />
-              <span class="pill" :class="sys && sys.asn.rows ? 'ok' : 'grey'">{{ sys && sys.asn.rows ? t('sources.asnOn') : t('sources.off') }}</span></div>
-            <p class="faint small">{{ t('sources.asnWhy') }}
-              <span v-if="sys && sys.asn.rows"> {{ t('sources.asnRows', { n: sys.asn.rows.toLocaleString(), d: datetime(sys.asn.updated) }) }}</span>
-              <span v-else-if="sys && sys.asn.error" class="err"> {{ sys.asn.error }}</span></p>
+
+          <div class="grp"><h3>{{ t('sources.grpLibs') }}</h3><span class="faint small">{{ t('sources.grpLibsHint') }}</span></div>
+          <div class="src-grid libs">
+            <section class="src-card">
+              <div class="sec">{{ t('sources.shareTitle') }}<span class="sp" />
+                <span v-if="deploys && deploys.role === 'hub'" class="pill ok">{{ t('sources.shareHub') }}</span>
+                <span v-else-if="!s.share_enabled" class="pill grey">{{ t('sources.off') }}</span>
+                <span v-else-if="deploys && deploys.sync.ts" class="pill" :class="deploys.sync.ok ? 'ok' : 'bad'">
+                  {{ deploys.sync.ok ? t('sources.connected') : t('sources.failed') }}</span>
+                <span v-else class="pill grey">{{ t('sources.shareWait') }}</span></div>
+              <p class="why" tabindex="0">{{ t('sources.shareWhy') }}</p>
+              <div class="kpis" v-if="deploys && (deploys.sync.ts || deploys.sync.total != null)">
+                <div v-if="deploys.sync.ts"><b>{{ (deploys.sync.community_ips || 0).toLocaleString() }}</b><span>{{ t('sources.kIp') }}</span></div>
+                <div v-if="deploys.sync.ts"><b>{{ (deploys.sync.community_domains || 0).toLocaleString() }}</b><span>{{ t('sources.kDom') }}</span></div>
+                <div v-if="deploys.sync.total != null"><b>{{ deploys.sync.total }}</b><span>{{ t('sources.kDeployed') }}</span></div>
+                <div v-if="deploys.sync.total != null"><b class="on">{{ deploys.sync.online }}</b><span>{{ t('sources.kOnline') }}</span></div>
+                <div v-if="deploys.role === 'hub'"><b>{{ deploys.sync.nets }}</b><span>{{ t('sources.shareNets') }}</span></div>
+              </div>
+              <div class="st-err" v-if="deploys && deploys.role === 'hub' && deploys.sync.total > 2 && deploys.sync.nets <= 1">{{ t('sources.shareNetsWarn') }}</div>
+              <label class="chk">
+                <input type="checkbox" :checked="src.share_enabled" @change="src.share_enabled = $event.target.checked" /> {{ t('sources.shareEnabled') }}
+              </label>
+              <template v-if="!deploys || deploys.role !== 'hub'">
+                <label for="share-hub">{{ t('sources.shareHubUrl') }}</label>
+                <input id="share-hub" class="input addr" v-model.trim="src.share_hub_url" autocomplete="off"
+                       :placeholder="deploys ? deploys.default_hub_url : ''" />
+                <div class="hint">{{ t('sources.shareHubHint') }}</div>
+              </template>
+              <div class="small" v-else>
+                <b>{{ t('sources.shareHubUrl') }}</b>：<span class="addr">{{ deploys.hub_url || '—' }}</span>
+              </div>
+              <div class="st" v-if="deploys && deploys.sync.ts">
+                <span>{{ t('settings.last') }} {{ ago(deploys.sync.ts) }}</span>
+                <span>{{ t('sources.deployHint') }}</span>
+                <div class="st-err" v-if="!deploys.sync.ok && deploys.sync.error">{{ deploys.sync.error }}</div>
+              </div>
+            </section>
+
+            <section class="src-card">
+              <div class="sec">{{ t('sources.asn') }}<span class="sp" />
+                <span class="pill" :class="sys && sys.asn.rows ? 'ok' : 'grey'">{{ sys && sys.asn.rows ? t('sources.asnOn') : t('sources.off') }}</span></div>
+              <p class="why" tabindex="0">{{ t('sources.asnWhy') }}</p>
+              <div class="kpis" v-if="sys && sys.asn.rows">
+                <div><b>{{ sys.asn.rows.toLocaleString() }}</b><span>{{ t('sources.kRanges') }}</span></div>
+              </div>
+              <div class="st" v-if="sys && sys.asn.rows"><span>{{ t('sources.kUpdated') }} {{ datetime(sys.asn.updated) }}</span></div>
+              <div class="st" v-else-if="sys && sys.asn.error"><div class="st-err">{{ sys.asn.error }}</div></div>
+            </section>
           </div>
-          <div class="src-box">
-            <div class="sec">LocalDNS<span class="sp" />
-              <span v-if="sys && sys.localdns && sys.localdns.enabled" class="pill" :class="sys.localdns.ok ? 'ok' : 'bad'">{{ sys.localdns.ok ? t('sources.connected') : t('sources.failed') }}</span>
-              <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
-            <p class="faint small">{{ t('sources.ldWhy') }}</p>
-            <label for="ld-url">{{ t('sources.ldUrl') }}</label>
-            <input id="ld-url" class="input addr" v-model.trim="src.localdns_url" placeholder="http://192.168.88.248:9099" autocomplete="off" />
-            <div v-if="sys && sys.localdns && sys.localdns.enabled" class="st small">
-              <span>{{ t('settings.last') }} {{ ago(sys.localdns.last) }}</span>
-              <span>{{ t('sources.answers', { n: sys.localdns.answers.toLocaleString() }) }}</span>
-              <span class="err" v-if="sys.localdns.error">{{ sys.localdns.error }}</span>
-            </div>
-          </div>
-          <div class="src-box">
-            <div class="sec">AdGuard Home<span class="sp" />
-              <span v-if="sys && sys.adguard && sys.adguard.enabled" class="pill" :class="sys.adguard.ok ? 'ok' : 'bad'">{{ sys.adguard.ok ? t('sources.connected') : t('sources.failed') }}</span>
-              <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
-            <p class="faint small">{{ t('sources.agWhy') }}</p>
-            <label for="ag-url">{{ t('sources.agUrl') }}</label>
-            <input id="ag-url" class="input addr" v-model.trim="src.adguard_url" placeholder="http://192.168.9.2:3000" autocomplete="off" />
-            <label for="ag-user">{{ t('sources.agUser') }}</label>
-            <input id="ag-user" class="input" v-model.trim="src.adguard_username" autocomplete="off" />
-            <label for="ag-password">{{ t('sources.agPassword') }}</label>
-            <div class="row">
-              <input id="ag-password" class="input" type="password" v-model="src.adguard_password" autocomplete="new-password"
-                     :placeholder="s.integrations.has_adguard_password ? t('sources.agKept') : t('sources.agNone')" />
-              <button v-if="s.integrations.has_adguard_password" type="button" class="btn sm" @click="clearAdguardPassword">{{ t('sources.agClear') }}</button>
-            </div>
-            <div class="faint small">{{ t('sources.agHint') }}</div>
-            <div v-if="sys && sys.adguard && sys.adguard.enabled" class="st small">
-              <span>{{ t('settings.last') }} {{ ago(sys.adguard.last) }}</span>
-              <span>{{ t('sources.answers', { n: sys.adguard.answers.toLocaleString() }) }}</span>
-              <span class="err" v-if="sys.adguard.error">{{ sys.adguard.error }}</span>
-            </div>
-          </div>
-          <div class="src-box">
-            <div class="sec">{{ t('sources.shareTitle') }}<span class="sp" />
-              <span v-if="deploys && deploys.role === 'hub'" class="pill ok">{{ t('sources.shareHub') }}</span>
-              <span v-else-if="!s.share_enabled" class="pill grey">{{ t('sources.off') }}</span>
-              <span v-else-if="deploys && deploys.sync.ts" class="pill" :class="deploys.sync.ok ? 'ok' : 'bad'">
-                {{ deploys.sync.ok ? t('sources.connected') : t('sources.failed') }}</span>
-              <span v-else class="pill grey">{{ t('sources.shareWait') }}</span></div>
-            <p class="faint small">{{ t('sources.shareWhy') }}</p>
-            <label class="chk" style="display:flex;gap:6px;align-items:center;cursor:pointer">
-              <input type="checkbox" :checked="src.share_enabled" @change="src.share_enabled = $event.target.checked" /> {{ t('sources.shareEnabled') }}
-            </label>
-            <template v-if="!deploys || deploys.role !== 'hub'">
-              <label for="share-hub">{{ t('sources.shareHubUrl') }}</label>
-              <input id="share-hub" class="input addr" v-model.trim="src.share_hub_url" autocomplete="off"
-                     :placeholder="deploys ? deploys.default_hub_url : ''" />
-              <div class="faint small">{{ t('sources.shareHubHint') }}</div>
-            </template>
-            <div class="small" style="margin-top:6px" v-else>
-              <b>{{ t('sources.shareHubUrl') }}</b>：<span class="addr">{{ deploys.hub_url || '—' }}</span>
-            </div>
-            <div class="err small" v-if="deploys && deploys.sync.ts && !deploys.sync.ok && deploys.sync.error">{{ deploys.sync.error }}</div>
-            <div class="small" style="margin-top:8px" v-if="deploys && deploys.sync.ts">
-              <b>{{ t('sources.communitySize') }}</b>：{{ t('sources.communityDetail', { ip: (deploys.sync.community_ips || 0).toLocaleString(), dom: (deploys.sync.community_domains || 0).toLocaleString() }) }}
-              <span class="faint small">（{{ t('settings.last') }} {{ ago(deploys.sync.ts) }}）</span>
-            </div>
-            <div class="small" style="margin-top:8px" v-if="deploys && deploys.sync.total != null">
-              <b>{{ t('sources.deploys') }}</b>：{{ t('sources.deployed', { n: deploys.sync.total }) }} ·
-              <span style="color:var(--up)">{{ t('sources.online', { n: deploys.sync.online }) }}</span> ·
-              {{ t('sources.offline', { n: deploys.sync.offline }) }}
-              <span class="faint small">（{{ t('sources.deployHint') }}）</span>
-            </div>
-            <div class="small" style="margin-top:6px" v-if="deploys && deploys.role === 'hub'">
-              <b>{{ t('sources.shareNets') }}</b>：{{ deploys.sync.nets }}
-              <div class="err small" v-if="deploys.sync.total > 2 && deploys.sync.nets <= 1">{{ t('sources.shareNetsWarn') }}</div>
-            </div>
-          </div>
+
           <div class="acts">
             <span class="err" v-if="srcErr">{{ srcErr }}</span><span class="sp" />
             <button type="button" class="btn" @click="testSources" :disabled="testing">{{ testing ? t('setup.testing') : t('settings.test') }}</button>
@@ -235,13 +264,19 @@
     <ScenePicker v-if="isAdmin && tab === 'system'" class="scene-pick" />
     <div class="panel" v-if="isAdmin && tab === 'system'" id="update">
       <div class="panel-h"><h2>{{ t('upd.title') }}</h2>
-        <span class="pill" :class="upd && upd.available ? 'ok' : 'grey'">
-          {{ upd ? (upd.available ? t('upd.available', { v: upd.latest }) : t('upd.uptodate')) : '…' }}</span></div>
+        <span v-if="upd?.available" class="pill ok">{{ t('upd.available', { v: upd.latest }) }}</span></div>
       <div class="panel-b form">
-        <div class="small muted">{{ t('upd.current', { v: upd ? upd.current : '-' }) }}<span v-if="upd && !upd.supported"> · {{ t('upd.docker') }}</span></div>
-        <div class="acts">
-          <span class="err" v-if="updErr">{{ updErr }}</span><span class="muted small" v-if="updMsg">{{ updMsg }}</span><span class="sp" />
-          <button class="btn primary" :disabled="!upd || !upd.available || !upd.supported || updating" @click="doUpdate">
+        <div v-if="upd" class="small muted">
+          {{ t('upd.current', { v: upd.current }) }}<span v-if="!upd.supported"> · {{ t('upd.docker') }}</span>
+          <span v-else-if="!upd.available"> · {{ t('upd.uptodate') }}</span>
+        </div>
+        <div v-else-if="updLoadErr" class="err small">{{ t('common.loadFail') }} · {{ updLoadErr }}</div>
+        <div v-else class="small muted">{{ t('common.loading') }}</div>
+        <div v-if="updErr" class="err small">{{ updErr }}</div>
+        <div v-if="updMsg" class="muted small">{{ updMsg }}</div>
+        <div v-if="upd?.supported && upd.available" class="acts">
+          <span class="sp" />
+          <button class="btn primary" :disabled="updating" @click="doUpdate">
             {{ updating ? t('upd.running') : t('upd.btn') }}</button>
         </div>
       </div>
@@ -422,6 +457,7 @@ async function testSources() {
 // 版本更新的状态要在下面的 watch（immediate）之前声明：直接打开 ?tab=system 时 watch 立刻调用 loadUpdate
 const upd = ref(null)
 const updErr = ref('')
+const updLoadErr = ref('')
 const updMsg = ref('')
 const updating = ref(false)
 // 社区共享库显示在“外部数据源”页：以前只在“系统”页加载共享状态，外部数据源页一直显示“等待首次同步”
@@ -442,7 +478,11 @@ async function save() {
 
 // ---------- 版本更新（debug18：Linux 二进制一键自更新） ----------
 async function loadUpdate() {
-  try { upd.value = await http.get('/system/update') } catch (e) { upd.value = { supported: false, available: false } }
+  updLoadErr.value = ''
+  try { upd.value = await http.get('/system/update') } catch (e) {
+    upd.value = null
+    updLoadErr.value = e.message
+  }
 }
 async function loadDeploys() {
   try { deploys.value = await http.get('/system/deployments') } catch (e) { deploys.value = null }
@@ -591,16 +631,41 @@ async function copy() {
 .kv > :last-child { color: var(--text); text-align: right; overflow: hidden; text-overflow: ellipsis; }
 .srv { display: flex; flex-direction: column; align-items: flex-end; }
 .what { margin: 6px 0 0; line-height: 1.5; }
-.src-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px; }
-.src-box { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
-.src-box p { margin: 0; line-height: 1.55; }
-.src-box label { font-size: 13px; color: var(--muted); margin-top: 4px; }
-.src-box .row { display: flex; gap: 8px; }
-.src-box .st { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); margin-top: 4px; }
-.src-box .asn { margin-top: 12px; }
+.src-form { display: flex; flex-direction: column; gap: 14px; }
+.grp { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.grp h3 { margin: 0; font: 600 13px/1.3 var(--sans); color: var(--muted); letter-spacing: .02em; }
+.src-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.src-grid.libs { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.src-card { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.src-card .why { margin: 0 0 2px; font-size: 12.5px; line-height: 1.55; color: var(--faint);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.src-card .why:hover, .src-card .why:focus { -webkit-line-clamp: unset; }
+@media (hover: none) { .src-card .why { -webkit-line-clamp: unset; } }
+.src-card label { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.src-card .hint { font-size: 12px; color: var(--faint); line-height: 1.5; }
+.src-card .row { display: flex; gap: 8px; }
+.src-card .row .input { flex: 1; min-width: 0; }
+.src-card .pair2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.src-card .pair2 > div { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.src-card .chk { display: flex; gap: 6px; align-items: center; cursor: pointer; color: var(--ink); }
+/* 状态行固定在卡片底部，左右卡片对齐 */
+.src-card .st { margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-wrap: wrap; gap: 4px 14px;
+  font-size: 12px; color: var(--muted); }
+.src-card > .sec + .why + label { margin-top: 0; }
+.st-err { flex-basis: 100%; font-size: 12px; color: var(--alert); background: color-mix(in srgb, var(--alert) 8%, transparent);
+  border-radius: 6px; padding: 5px 8px; word-break: break-all; }
+.kpis { display: flex; flex-wrap: wrap; gap: 8px; }
+.kpis > div { flex: 1 1 90px; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--sunk); }
+.kpis b { font: 600 17px/1.2 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
+.kpis b.on { color: var(--up); }
+.kpis span { font-size: 11.5px; color: var(--muted); }
 .acts { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
 .acts .sp { flex: 1; }
-@media (max-width: 860px) { .src-form { grid-template-columns: 1fr; } }
+.src .acts { position: sticky; bottom: 0; z-index: 2; margin: 0 -18px -18px; padding: 12px 18px; background: var(--panel);
+  border-top: 1px solid var(--line); border-radius: 0 0 var(--r) var(--r); flex-wrap: wrap; }
+.src .acts .err { overflow-wrap: anywhere; }
+.src-card .addr { overflow-wrap: anywhere; }
+@media (max-width: 860px) { .src-grid, .src-grid.libs, .src-card .pair2 { grid-template-columns: 1fr; } }
 .ck .pill { margin-right: 4px; }
 .fixes { margin-top: 14px; display: grid; gap: 10px; }
 .iss { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 13.5px; }
