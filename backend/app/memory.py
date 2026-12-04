@@ -79,15 +79,18 @@ def estimate_cache_bytes(cache) -> int:
 
 
 @contextmanager
-def measure_job(name: str):
+def measure_job(name: str, *, interval_seconds: float = 0):
     before = rss_bytes()
     start = time.perf_counter()
     try:
         yield
     finally:
         elapsed = time.perf_counter() - start
-        print(f"[job] {name} rss_before_bytes={before} rss_after_bytes={rss_bytes()} "
-              f"elapsed_seconds={elapsed:.4f}", flush=True)
+        after = rss_bytes()
+        rss_changed = before is not None and after is not None and abs(after - before) >= 8 * 1024**2
+        if elapsed >= 1 or rss_changed or interval_seconds >= 5 * 60:
+            print(f"[job] {name} rss_before_bytes={before} rss_after_bytes={after} "
+                  f"elapsed_seconds={elapsed:.4f}", flush=True)
 
 
 class MemoryProfile:

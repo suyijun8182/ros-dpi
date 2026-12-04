@@ -33,13 +33,13 @@ from app.security import ensure_admin
 FRONTEND_DIR = os.environ.get("FRONTEND_DIR", os.path.join(os.path.dirname(__file__), "..", "frontend_dist"))
 
 
-def _safe(fn, name, *, heavy=False):
+def _safe(fn, name, *, heavy=False, interval_seconds=0):
     def run():
-        with (heavy_job_lock if heavy else nullcontext()), measure_job(name):
+        with (heavy_job_lock if heavy else nullcontext()), measure_job(name, interval_seconds=interval_seconds):
             try:
                 fn()
             except Exception as e:  # noqa: BLE001
-                print(f"[job] {name} 失败：{type(e).__name__}: {e}")
+                print(f"[job-error] {name} 失败：{type(e).__name__}: {e}", flush=True)
     return run
 
 
@@ -184,18 +184,21 @@ async def lifespan(app: FastAPI):
     sched = BackgroundScheduler(timezone=s.tz, executors={"heavy": ThreadPoolExecutor(1)})
     started = datetime.now(sched.timezone)
 
-    def schedule_heavy(fn, name, trigger, **schedule):
+    def schedule_heavy(fn, name, trigger, *, interval_seconds=0, **schedule):
+        if trigger == "interval":
+            interval_seconds = timedelta(hours=schedule.get("hours", 0), minutes=schedule.get("minutes", 0),
+                                         seconds=schedule.get("seconds", 0)).total_seconds()
         # 等待前一个重任务结束可能超过 APScheduler 默认的 1 秒，仍应执行已到期的任务。
-        sched.add_job(_safe(fn, name, heavy=True), trigger, executor="heavy",
+        sched.add_job(_safe(fn, name, heavy=True, interval_seconds=interval_seconds), trigger, executor="heavy",
                       max_instances=1, coalesce=True, misfire_grace_time=None, **schedule)
 
     if profile is not None:
-        sched.add_job(_safe(profile.report, "memprofile"), "interval", hours=1,
+        sched.add_job(_safe(profile.report, "memprofile", interval_seconds=3600), "interval", hours=1,
                       max_instances=1, coalesce=True)
     sched.add_job(_safe(registry.flush, "flush"), "cron", second=0, max_instances=1, coalesce=True)
     sched.add_job(_safe(audit.auditor.flush_deferred, "notify-deferred"), "cron", second=30, max_instances=1, coalesce=True)
-    sched.add_job(_safe(registry.cleanup, "cleanup"), "cron", minute=17, max_instances=1)
-    sched.add_job(_safe(registry.cleanup_memory, "memory-cleanup"), "interval", minutes=5,
+    sched.add_job(_safe(registry.cleanup, "cleanup", interval_seconds=3600), "cron", minute=17, max_instances=1)
+    sched.add_job(_safe(registry.cleanup_memory, "memory-cleanup", interval_seconds=300), "interval", minutes=5,
                   max_instances=1, coalesce=True)
     sched.add_job(_safe(_reconnect, "db-reconnect"), "interval", seconds=30, max_instances=1, coalesce=True)
     # 外部数据源：没配置时 poll() 直接返回
@@ -212,12 +215,13 @@ async def lifespan(app: FastAPI):
     schedule_heavy(_auto_update_rules, "rules-update", "interval", hours=6,
                    next_run_time=started + timedelta(minutes=4))
     # 审计报表：日报每天 08:00 推送昨天的，周报每周一 08:30 推送近 7 天的（在审计 → 报表里开启）
-    sched.add_job(_safe(lambda: audit.push_report("daily"), "report-daily"), "cron", hour=8, minute=0)
+    sched.add_job(_safe(lambda: audit.push_report("daily"), "report-daily", interval_seconds=86400), "cron", hour=8, minute=0)
     # 终端类型：每小时按主机名、MAC 厂商、最近用过的应用重新识别；MAC 厂商库每 30 天更新
-    schedule_heavy(devtype.refresh_all, "devtype", "cron", minute=7)
+    schedule_heavy(devtype.refresh_all, "devtype", "cron", minute=7, interval_seconds=3600)
     schedule_heavy(devtype.oui.update if s.oui_db else devtype.oui.load, "oui-db", "interval", hours=24)
     schedule_heavy(devtype.startup, "devtype-startup", "date", run_date=started + timedelta(minutes=6))
-    sched.add_job(_safe(lambda: audit.push_report("weekly"), "report-weekly"), "cron", day_of_week="mon", hour=8, minute=30)
+    sched.add_job(_safe(lambda: audit.push_report("weekly"), "report-weekly", interval_seconds=7 * 86400),
+                  "cron", day_of_week="mon", hour=8, minute=30)
     if s.asn_db:
         schedule_heavy(_auto_update_db(asndb.update), "asn-db", "interval", hours=6,
                        next_run_time=started + timedelta(minutes=1))
@@ -232,10 +236,11 @@ async def lifespan(app: FastAPI):
     if s.bm7_db or s.hagezi_db or s.ut1_db:
         schedule_heavy(_auto_update_db(rule_lists.update), "rule-lists", "interval", hours=6,
                        next_run_time=started + timedelta(minutes=3))
-    sched.add_job(_safe(registry.sample_all, "ros-rate"), "interval", seconds=max(s.ros_rate_seconds, 2),
-                  max_instances=1, coalesce=True)
-    sched.add_job(_safe(registry.poll_all, "ros-poll"), "interval", seconds=s.ros_poll_seconds,
-                  max_instances=1, coalesce=True)
+    rate_seconds = max(s.ros_rate_seconds, 2)
+    sched.add_job(_safe(registry.sample_all, "ros-rate", interval_seconds=rate_seconds),
+                  "interval", seconds=rate_seconds, max_instances=1, coalesce=True)
+    sched.add_job(_safe(registry.poll_all, "ros-poll", interval_seconds=s.ros_poll_seconds),
+                  "interval", seconds=s.ros_poll_seconds, max_instances=1, coalesce=True)
     asyncio.get_running_loop().run_in_executor(None, registry.poll_all)
     if not os.environ.get("ROSDPI_NO_JOBS"):  # 测试里不跑后台任务，避免整点落库打乱测试数据
         sched.start()
