@@ -84,7 +84,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', slash))
 .sb:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 35%, transparent); background: var(--panel); }
 .ic { color: var(--faint); flex: none; }
 .q { flex: 1; min-width: 0; border: 0; outline: none; background: none; height: 100%; font-size: 13.5px; }
-kbd { font: 500 11px/1 var(--cond); color: var(--faint); border: 1px solid var(--line-strong); border-radius: 4px; padding: 2px 5px; }
+kbd { font: 500 11px/1 var(--cond); color: var(--muted); border: 1px solid var(--line-strong); border-radius: 4px; padding: 2px 5px; }
 .dd { position: absolute; top: 42px; left: 0; right: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 12px 32px rgba(20, 30, 50, .14); z-index: 50; max-height: 420px; overflow-y: auto; min-width: 300px; }
 .gh { font-size: 12px; color: var(--faint); padding: 8px 10px 4px; }
 .it { display: flex; align-items: baseline; gap: 10px; padding: 8px 10px; border-radius: 8px; }
