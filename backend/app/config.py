@@ -3,9 +3,12 @@
 界面里可修改的项（LAN 网段、保留天数、WAN 接口）存到数据库 settings 表，
 优先级高于这里的默认值，见 app.runtime。
 """
+import os
+import sys
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +20,7 @@ class Settings(BaseSettings):
     database_url: str = ""
 
     http_port: int = 8080
+    memory_budget_mb: int | None = Field(default=None, ge=1)
     ipfix_port: int = 2055
     tzsp_port: int = 37008
 
@@ -80,3 +84,26 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+@lru_cache
+def physical_memory_mb() -> int:
+    if sys.platform == "win32":
+        import ctypes
+
+        kib = ctypes.c_ulonglong()
+        if ctypes.windll.kernel32.GetPhysicallyInstalledSystemMemory(ctypes.byref(kib)):
+            return kib.value // 1024
+    else:
+        try:
+            size = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+            if size > 0:
+                return size // 2**20
+        except (AttributeError, OSError, ValueError):
+            pass
+    return 1024
+
+
+def cache_entry_limit(entries_per_mib: int) -> int:
+    configured = get_settings().memory_budget_mb
+    budget = configured if configured is not None else max(1, min(physical_memory_mb() // 2, 1024))
+    return budget * entries_per_mib

@@ -276,6 +276,7 @@ Linux 一键安装写在 `/etc/ros-dpi.env`，Docker 写在 compose 的 `environ
 | `ADMIN_PASSWORD` | 空 | 首次启动时创建 `admin` 的密码；留空则在网页上设置 |
 | `TZ` | `Asia/Shanghai` | 统计用的时区；每周从周一开始 |
 | `HTTP_PORT` / `IPFIX_PORT` / `TZSP_PORT` | 8080 / 2055 / 37008 | 端口 |
+| `MEMORY_BUDGET_MB` | 物理内存的一半，最多 1024 MiB | 用于计算每站点的连接、终端－目的地址及 LAN 缓存的容量，以及共享识别缓存的容量。在容器中可按容器上限显式设置 |
 | `ROSDPI_MEMPROFILE` | `0` | 设为 `1` 时每小时输出 Python 分配热点和上次快照的差值，适合临时诊断 |
 | `DATA_DIR` | `./data` | 数据目录；Docker 里是 `/app/data` |
 | `SECRET_KEY` | 自动生成 | 登录令牌的签名密钥 |

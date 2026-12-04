@@ -3,11 +3,14 @@
 DNS TTL 往往只有几十秒，但连接会持续很久，所以保留时间取 max(TTL, MIN_KEEP)。
 同一个 CDN IP 可能对应多个域名，这里保留最近一次的结果。
 """
+import socket
+import sys
 import threading
 import time
 from collections import OrderedDict
 from itertools import islice
 
+from app.config import cache_entry_limit
 from app.memory import estimate_cache_bytes
 
 MIN_KEEP = 6 * 3600
@@ -123,6 +126,15 @@ class DnsMap:
             return {"dns": estimate_cache_bytes(self._d), "dns_dirty": estimate_cache_bytes(self.dirty)}
 
 
+def _address_key(ip: str) -> bytes | str:
+    """Packed IP, with the original text kept for scoped or nonstandard addresses."""
+    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+    try:
+        return socket.inet_pton(family, ip)
+    except OSError:
+        return ip
+
+
 class ConnNames:
     """更精确的 域名 对应关系（只在内存里，重启后由新的握手 / DNS 查询重新建立）：
 
@@ -136,11 +148,13 @@ class ConnNames:
     CONN_KEEP = 6 * 3600
     PAIR_KEEP = 12 * 3600
 
-    def __init__(self, max_conn: int = 200_000, max_pair: int = 300_000):
+    def __init__(self, max_conn: int | None = None, max_pair: int | None = None):
         self._lock = threading.RLock()
         self.conn: OrderedDict[tuple, tuple[str, str | None, int]] = OrderedDict()
         self.pair: OrderedDict[tuple, tuple[str, str | None, int]] = OrderedDict()
-        self.max_conn, self.max_pair = max_conn, max_pair
+        self.max_conn = cache_entry_limit(64) if max_conn is None else max_conn
+        self.max_pair = cache_entry_limit(106) if max_pair is None else max_pair
+        self.hits = self.misses = 0
 
     def _put(self, d: OrderedDict, key, val, cap: int):
         with self._lock:
@@ -151,29 +165,37 @@ class ConnNames:
 
     def add_conn(self, client: str, cport: int, server: str, name: str, now: float | None = None):
         now = int(now or time.time())
+        client_key, server_key = _address_key(client), _address_key(server)
+        value = (sys.intern(name), None, now)
         with self._lock:
-            self._put(self.conn, (client, cport, server), (name, None, now), self.max_conn)
-            self._put(self.pair, (client, server), (name, None, now), self.max_pair)
+            self._put(self.conn, (client_key, cport, server_key), value, self.max_conn)
+            self._put(self.pair, (client_key, server_key), value, self.max_pair)
 
     def add_conn_only(self, client: str, cport: int, server: str, name: str, now: float | None = None):
         now = int(now or time.time())
         with self._lock:
-            self._put(self.conn, (client, cport, server), (name, None, now), self.max_conn)
+            self._put(self.conn, (_address_key(client), cport, _address_key(server)),
+                      (sys.intern(name), None, now), self.max_conn)
 
     def add_pair(self, client: str, server: str, name: str, cname: str | None, now: float | None = None):
         now = int(now or time.time())
         with self._lock:
-            self._put(self.pair, (client, server), (name, cname, now), self.max_pair)
+            self._put(self.pair, (_address_key(client), _address_key(server)),
+                      (sys.intern(name), sys.intern(cname) if cname is not None else None, now), self.max_pair)
 
     def lookup(self, client: str, cport: int, server: str) -> tuple[str, str | None, str] | None:
         """返回 (域名, CNAME, 来源 conn|pair)"""
+        client_key, server_key = _address_key(client), _address_key(server)
         with self._lock:
-            v = self.conn.get((client, cport, server))
+            v = self.conn.get((client_key, cport, server_key))
             if v:
+                self.hits += 1
                 return v[0], v[1], "conn"
-            v = self.pair.get((client, server))
+            v = self.pair.get((client_key, server_key))
             if v:
+                self.hits += 1
                 return v[0], v[1], "pair"
+            self.misses += 1
             return None
 
     def purge(self, now: float | None = None):
@@ -188,7 +210,8 @@ class ConnNames:
 
     def memory_counts(self) -> dict:
         with self._lock:
-            return {"conn_names": len(self.conn), "pair_names": len(self.pair)}
+            return {"conn_names": len(self.conn), "pair_names": len(self.pair),
+                    "conn_names_hits": self.hits, "conn_names_misses": self.misses}
 
     def memory_bytes(self) -> dict:
         with self._lock:

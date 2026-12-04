@@ -13,7 +13,7 @@ from app.classify import GENERIC_APPS, Classifier
 from app.collector.ipfix import FlowDecoder
 from app.collector.tls import SniExtractor, ethernet_ip, ip_ttl
 from app.collector.tzsp import parse_dns_response, tzsp_payload
-from app.config import get_settings
+from app.config import cache_entry_limit, get_settings
 from app import database, hostnames
 from app.database import upsert_add
 from app import dnsmap
@@ -142,7 +142,9 @@ class Engine:
         self.auto_nets: list = []        # ros_poller 自动发现的 LAN 前缀（主要是 IPv6 公网前缀）
         self.ip2mac: dict[str, str] = {}  # ARP / IPv6 邻居 / DHCP
         self.mac2name: dict[str, str] = {}
-        self._lan_cache: dict[str, bool] = {}
+        self._lan_cache: OrderedDict[str, bool] = OrderedDict()
+        self._lan_lock = threading.Lock()
+        self._lan_cache_limit = cache_entry_limit(11)
 
         self._buf: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0, 0])
         self._dom: dict[tuple[str, str, str], int] = defaultdict(int)
@@ -211,9 +213,11 @@ class Engine:
 
     # ---------- 配置 ----------
     def set_lan(self, text: str):
-        self.lan_cidrs_text = text
-        self.lan_nets = parse_cidrs(text)
-        self._lan_cache.clear()
+        nets = parse_cidrs(text)
+        with self._lan_lock:
+            self.lan_cidrs_text = text
+            self.lan_nets = nets
+            self._lan_cache.clear()
 
     def set_proxy(self, ips: set, active: bool):
         self.proxy_ips, self.proxy_active = set(ips), active
@@ -226,9 +230,10 @@ class Engine:
         return any(a.version == n.version and a in n for n in self.fakeip_nets)
 
     def set_auto_nets(self, nets: list):
-        if set(map(str, nets)) != set(map(str, self.auto_nets)):
-            self.auto_nets = nets
-            self._lan_cache.clear()
+        with self._lan_lock:
+            if set(nets) != set(self.auto_nets):
+                self.auto_nets = nets
+                self._lan_cache.clear()
 
     def reload_classifier(self):
         """识别库更新后热加载：建好新的识别器再整体替换，替换前后的流量都不会丢"""
@@ -260,21 +265,21 @@ class Engine:
     def is_lan(self, ip: str | None) -> bool:
         if not ip or ip in _ZERO:
             return False
-        hit = self._lan_cache.get(ip)
-        if hit is not None:
+        with self._lan_lock:
+            if ip in self._lan_cache:
+                return True
+            try:
+                a = ipaddress.ip_address(ip)
+            except ValueError:
+                return False
+            hit = (a.version == 6 and a.is_link_local) or any(
+                a.version == n.version and a in n for n in self.lan_nets + self.auto_nets
+            )
+            if hit:
+                self._lan_cache[ip] = True
+                if len(self._lan_cache) > self._lan_cache_limit:
+                    self._lan_cache.popitem(last=False)
             return hit
-        try:
-            a = ipaddress.ip_address(ip)
-        except ValueError:
-            return False
-        if a.version == 6 and a.is_link_local:
-            hit = True
-        else:
-            hit = any(a.version == n.version and a in n for n in self.lan_nets + self.auto_nets)
-        if len(self._lan_cache) > 100_000:
-            self._lan_cache.clear()
-        self._lan_cache[ip] = hit
-        return hit
 
     # ---------- 输入 ----------
     def source_allowed(self, addr: str) -> bool:
@@ -906,7 +911,7 @@ class Engine:
             print(f"[db] 已回填 {len(doms)} 个域名的主域名列", flush=True)
 
     _memory_tables = ("sessions", "visits", "_closed_visits", "_buf", "_dom", "_ipdest", "_unm",
-                      "_seen", "_lan_cache")
+                      "_seen")
 
     def memory_counts(self) -> dict:
         """Counts only: no traffic contents or expensive recursive heap traversal."""
@@ -917,6 +922,8 @@ class Engine:
         # Classifier is shared across sites unless explicitly overridden.
         classifier = getattr(self.classifier, "_base", self.classifier)
         counts["classifier_cache"] = len(classifier._cache)
+        with self._lan_lock:
+            counts["lan_cache"] = len(self._lan_cache)
         return counts
 
     def memory_bytes(self) -> dict:
@@ -925,7 +932,9 @@ class Engine:
             sizes.update({name.lstrip("_"): estimate_cache_bytes(getattr(self, name))
                           for name in self._memory_tables})
         classifier = getattr(self.classifier, "_base", self.classifier)
-        sizes["classifier_cache"] = estimate_cache_bytes(classifier._cache)
+        sizes["classifier_cache"] = classifier.cache_bytes()
+        with self._lan_lock:
+            sizes["lan_cache"] = estimate_cache_bytes(self._lan_cache)
         return sizes
 
     def cleanup_memory(self):
