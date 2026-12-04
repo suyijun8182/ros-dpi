@@ -456,6 +456,7 @@ export default {
     },
   },
   cp: {
+    testDisabled: 'Enable Syslog forwarding before testing.',
     syslog: 'Syslog forwarding', syslogHint: 'Sends the access log and audit events to a log platform (Graylog, ELK, a SIEM…) as they happen: one line per visit when it ends.',
     host: 'Server address', port: 'Port', proto: 'Protocol', sendAccess: 'Access log', sendEvents: 'Audit events',
     format: 'Format: RFC 5424 with key=value fields such as device, ip, user, dest, app, up, down.',

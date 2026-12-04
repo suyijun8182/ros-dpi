@@ -26,7 +26,8 @@
             <label class="chk"><input type="checkbox" v-model="c.syslog.events" /> {{ t('cp.sendEvents') }}</label>
           </div>
           <div class="faint small">{{ t('cp.format') }}</div>
-          <div class="row"><button class="btn sm" @click="test" :disabled="!c.syslog.host">{{ t('nc.test') }}</button>
+          <div class="row"><button class="btn sm" @click="test" :disabled="!c.syslog.enabled || !c.syslog.host" :aria-describedby="c.syslog.enabled ? undefined : 'syslog-test-hint'">{{ t('nc.test') }}</button>
+            <span v-if="!c.syslog.enabled" id="syslog-test-hint" class="muted small">{{ t('cp.testDisabled') }}</span>
             <span class="small" :class="msgOk ? 'okc' : 'err'" v-if="msg">{{ msg }}</span><span class="sp" />
             <button class="btn sm primary" @click="save('syslog')">{{ saved === 'syslog' ? t('common.saved') : t('common.save') }}</button></div>
         </div>

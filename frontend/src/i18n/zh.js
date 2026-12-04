@@ -456,6 +456,7 @@ export default {
     },
   },
   cp: {
+    testDisabled: '先打开 Syslog 外发才能测试',
     syslog: 'Syslog 外发', syslogHint: '把访问日志和审计事件实时发到日志平台（Graylog、ELK、日志审计系统等），一次访问结束时发一条。',
     host: '服务器地址', port: '端口', proto: '协议', sendAccess: '访问日志', sendEvents: '审计事件',
     format: '格式：RFC 5424，正文为 key=value，例如 device、ip、user、dest、app、up、down。',
