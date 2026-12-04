@@ -177,24 +177,124 @@ def export_entries(engine, db) -> tuple[list[dict], list[dict]]:
     return pack(ip_votes, "ip"), pack(dom_votes, "domain")
 
 
-def apply_library(data: dict) -> tuple[int, int]:
-    """把社区库并入本地自学习库的社区层（本地实测优先，社区只补空白）。返回 (IP 条数, 域名条数)"""
-    from app.classify.local import local
-    ips, doms = {}, {}
-    for e in (data or {}).get("entries") or []:
-        if not isinstance(e, dict):
-            continue
-        ip, app = str(e.get("ip", "")), str(e.get("app", ""))
-        if app and len(app) <= 48 and _shareable_ip(ip[:-3] if ip.endswith("/64") else ip):
+def _merge_library_row(field, row, ips, domains):
+    if not isinstance(row, dict):
+        return
+    app = str(row.get("app", ""))
+    if not app or len(app) > 48:
+        return
+    if field == "entries":
+        ip = str(row.get("ip", ""))
+        if _shareable_ip(ip[:-3] if ip.endswith("/64") else ip):
             ips[ip] = app
-    for e in (data or {}).get("domains") or []:
-        if not isinstance(e, dict):
-            continue
-        dom, app = str(e.get("domain", "")).lower().rstrip("."), str(e.get("app", ""))
-        if app and len(app) <= 48 and _DOMAIN_RE.match(dom):
-            doms[dom] = app
-    local.load_community(ips, doms)
-    return len(ips), len(doms)
+    else:
+        domain = str(row.get("domain", "")).lower().rstrip(".")
+        if _DOMAIN_RE.match(domain):
+            domains[domain] = app
+
+
+def _install_library(ips, domains) -> tuple[int, int]:
+    from app.classify.local import local
+    local.load_community(ips, domains, take_ownership=True)
+    return len(ips), len(domains)
+
+
+def apply_library(data: dict) -> tuple[int, int]:
+    """把社区库并入本地自学习库的社区层（本地实测优先，社区只补空白）。"""
+    ips, domains = {}, {}
+    for field in ("entries", "domains"):
+        for row in (data or {}).get(field) or ():
+            _merge_library_row(field, row, ips, domains)
+    return _install_library(ips, domains)
+
+
+class _LibraryReader:
+    """Read a v1 library JSON document a row at a time across text chunks."""
+
+    def __init__(self, chunks):
+        self.chunks = iter(chunks)
+        self.buffer = ""
+        self.offset = 0
+        self.eof = False
+        self.decoder = json.JSONDecoder()
+
+    def _refill(self):
+        chunk = next(self.chunks, None)
+        if chunk is None:
+            self.eof = True
+        else:
+            self.buffer = self.buffer[self.offset:] + chunk
+            self.offset = 0
+
+    def peek(self):
+        while True:
+            while self.offset < len(self.buffer):
+                char = self.buffer[self.offset]
+                if char not in " \t\r\n":
+                    return char
+                self.offset += 1
+            if self.eof:
+                return None
+            self._refill()
+
+    def expect(self, char):
+        if self.peek() != char:
+            raise ValueError(f"Invalid community library JSON: expected {char}")
+        self.offset += 1
+
+    def value(self):
+        self.peek()
+        while True:
+            try:
+                value, end = self.decoder.raw_decode(self.buffer, self.offset)
+                if end < len(self.buffer) or self.eof:
+                    # A number ending in an exponent or fractional part can be
+                    # only partially decoded when the token crosses a chunk.
+                    if end == len(self.buffer) or self.buffer[end] not in ".eE":
+                        self.offset = end
+                        return value
+            except ValueError:
+                if self.eof:
+                    raise
+            if self.eof or len(self.buffer) - self.offset > 2**20:
+                raise ValueError("Invalid or oversized community library JSON value")
+            self._refill()
+
+
+def _read_library(chunks):
+    reader = _LibraryReader(chunks)
+    ips, domains, etag = {}, {}, ""
+    reader.expect("{")
+    if reader.peek() != "}":
+        while True:
+            if reader.peek() != '"':
+                raise ValueError("Invalid community library JSON key")
+            field = reader.value()
+            reader.expect(":")
+            if field in ("entries", "domains"):
+                (ips if field == "entries" else domains).clear()
+                if reader.peek() == "[":
+                    reader.expect("[")
+                    if reader.peek() != "]":
+                        while True:
+                            _merge_library_row(field, reader.value(), ips, domains)
+                            if reader.peek() != ",":
+                                break
+                            reader.expect(",")
+                    reader.expect("]")
+                elif reader.value() is not None:
+                    raise ValueError(f"Invalid community library {field}")
+            else:
+                value = reader.value()
+                if field == "etag":
+                    etag = str(value or "")
+            if reader.peek() != ",":
+                break
+            reader.expect(",")
+    reader.expect("}")
+    if reader.peek() is not None:
+        raise ValueError("Extra data after community library")
+    return ips, domains, etag
 
 
 def _cache_path() -> str:
@@ -205,23 +305,36 @@ def load_cached_library():
     """启动时先用上次拉到的社区库，不用等第一轮同步；主站暂时不可达时也一直有数据"""
     try:
         with open(_cache_path(), encoding="utf-8") as f:
-            data = json.load(f)
+            ips, domains, etag = _read_library(iter(lambda: f.read(1 << 16), ""))
     except (OSError, ValueError):
         return
-    n_ip, n_dom = apply_library(data)
-    _client["etag"] = str(data.get("etag") or "")
+    n_ip, n_dom = _install_library(ips, domains)
+    _client["etag"] = etag
     _set_sync(community_ips=n_ip, community_domains=n_dom)
 
 
-def _save_cache(data: dict, etag: str):
+def _save_cache(ips: dict, domains: dict, etag: str):
+    path = _cache_path()
+    tmp = path + ".tmp"
     try:
-        os.makedirs(os.path.dirname(_cache_path()) or ".", exist_ok=True)
-        tmp = _cache_path() + ".tmp"
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({**data, "etag": etag}, f, ensure_ascii=False)
-        os.replace(tmp, _cache_path())
+            f.write('{"etag":' + json.dumps(etag))
+            for field, key, mapping in (("entries", "ip", ips), ("domains", "domain", domains)):
+                f.write(',"' + field + '":[')
+                for i, (value, app) in enumerate(mapping.items()):
+                    if i:
+                        f.write(",")
+                    json.dump({key: value, "app": app}, f, ensure_ascii=False, separators=(",", ":"))
+                f.write("]")
+            f.write("}")
+        os.replace(tmp, path)
     except OSError as e:
         print(f"[share] 社区库缓存写入失败：{e}", flush=True)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 # ---------- 社区主站 ----------
@@ -515,7 +628,7 @@ def _err(e: Exception) -> str:
     if isinstance(e, httpx.HTTPStatusError):
         try:
             detail = e.response.json().get("detail") or ""
-        except ValueError:
+        except (ValueError, httpx.ResponseNotRead):
             detail = ""
         return f"主站返回 {e.response.status_code}" + (f"：{detail}" if detail else "")
     if isinstance(e, httpx.ConnectError) and "CERTIFICATE" in str(e).upper():
@@ -574,16 +687,17 @@ def client_cycle(engine, db) -> dict:
             _client["votes_ts"] = time.time()
 
         headers = {"If-None-Match": _client["etag"]} if _client["etag"] else {}
-        r = c.get(base + API + "/library", headers=headers)
-        if r.status_code == 304:
-            st = sync_state()
-            n_ip, n_dom = st["community_ips"], st["community_domains"]
-        else:
-            r.raise_for_status()
-            data = r.json()
-            n_ip, n_dom = apply_library(data)
-            _client["etag"] = r.headers.get("etag", "")
-            _save_cache(data, _client["etag"])
+        with c.stream("GET", base + API + "/library", headers=headers) as r:
+            if r.status_code == 304:
+                st = sync_state()
+                n_ip, n_dom = st["community_ips"], st["community_domains"]
+            else:
+                r.raise_for_status()
+                ips, domains, _ = _read_library(r.iter_text(chunk_size=1 << 16))
+                etag = r.headers.get("etag", "")
+                n_ip, n_dom = _install_library(ips, domains)
+                _client["etag"] = etag
+                _save_cache(ips, domains, etag)
         r = c.get(base + API + "/stats")
         r.raise_for_status()
         st = {k: int(r.json().get(k) or 0) for k in ("total", "online", "offline")}

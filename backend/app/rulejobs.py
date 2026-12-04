@@ -27,9 +27,10 @@ def queue(items, user: str):
 
     def work():
         from app.engine import engine
+        from app.memory import reclaim_after
         result, error = {}, None
         try:
-            with database.session() as db:
+            with reclaim_after(), database.session() as db:
                 result = reclass.reclassify_rules(engine, db, items)
                 oplog.log(db, None, user, "rule_reclass", {"rules": len(items), **result})
         except Exception as exc:

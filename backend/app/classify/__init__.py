@@ -18,6 +18,7 @@ import ipaddress
 import os
 import re
 import threading
+from copy import copy
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -74,7 +75,7 @@ def _parse_port(spec: str) -> tuple[int, int, int]:
 
 
 class Classifier:
-    def __init__(self, rules_file: str = RULES_FILE, extra_file: str | None = ""):
+    def __init__(self, rules_file: str = RULES_FILE, extra_file: str | None = "", *, custom_rules: list | None = None):
         if extra_file == "":
             extra_file = active_v2fly_file()
         with open(rules_file, encoding="utf-8") as f:
@@ -90,7 +91,15 @@ class Classifier:
                 self._extra = yaml.load(f, Loader=_Loader) or self._extra
         self.max_cache = cache_entry_limit(42)
         self._cache_lock = threading.Lock()
-        self.load_custom([])
+        self.load_custom(custom_rules or [])
+
+    def with_custom_rules(self, rules: list):
+        # The source configuration is read-only. Each instance builds and owns
+        # its indexes and result cache before Engine publishes it.
+        new = copy(self)
+        new._cache_lock = threading.Lock()
+        new.load_custom(rules)
+        return new
 
     def load_custom(self, custom_rules: list):
         """custom_rules: CustomRule 行（或同字段的对象）。每次规则变更后整体重建。"""
@@ -300,6 +309,10 @@ class Classifier:
                 if len(cache) > self.max_cache:
                     cache.popitem(last=False)
         return app
+
+    def clear_cache(self):
+        with self._cache_lock:
+            self._cache = OrderedDict()
 
     def cache_bytes(self) -> int:
         with self._cache_lock:

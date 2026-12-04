@@ -64,6 +64,10 @@ def hub(monkeypatch, tmp_path):
             kw["headers"] = {**(kw.get("headers") or {}), "X-Test-IP": state["ip"]}
             return c.get(url, **kw)
 
+        def stream(self, method, url, **kw):
+            kw["headers"] = {**(kw.get("headers") or {}), "X-Test-IP": state["ip"]}
+            return c.stream(method, url, **kw)
+
     monkeypatch.setattr(share, "_http", lambda: _Client())
     yield c, state
     with database.session() as db:
@@ -312,3 +316,17 @@ def test_hub_abuse_limits(hub, monkeypatch):
     assert c.post(url + "/report", content=bomb, headers={"Content-Encoding": "gzip"}).status_code == 401
     with pytest.raises(share.ShareError):
         share.inflate(b"[" + b"{}," * (2 * share.MAX_UPLOAD + 100) + b"{}]", None)
+
+def test_library_stream_preserves_last_entries_across_chunks():
+    import json
+
+    data = {"updated": 1.2e-15, "entries": [
+        {"ip": "100.64.0.20", "app": "first"},
+        {"ip": "100.64.0.20", "app": "last"},
+    ], "domains": [{"domain": "WWW.Example.com.", "app": "应用"}], "etag": "cached"}
+    text = json.dumps(data, ensure_ascii=False)
+    assert share._read_library(iter(text)) == (
+        {"100.64.0.20": "last"}, {"www.example.com": "应用"}, "cached",
+    )
+    with pytest.raises(ValueError):
+        share._read_library(iter(text[:-1]))

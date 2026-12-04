@@ -1,5 +1,6 @@
 """流量处理核心：流记录 → 判断终端与方向 → 查域名 → 识别应用 → 内存累加 → 定时落库。"""
 import ipaddress
+import os
 import struct
 import threading
 import time
@@ -9,7 +10,7 @@ from sqlalchemy import bindparam, delete, func, insert, select, tuple_, update
 from sqlalchemy.exc import DataError, IntegrityError
 
 from app import timeutil
-from app.classify import GENERIC_APPS, Classifier
+from app.classify import GENERIC_APPS, RULES_FILE, Classifier, active_v2fly_file
 from app.collector.ipfix import FlowDecoder
 from app.collector.tls import SniExtractor, ethernet_ip, ip_ttl
 from app.collector.tzsp import parse_dns_response, tzsp_payload
@@ -46,6 +47,7 @@ CLEANUP_BATCH = 5000    # 按保留期清理时分批删除，避免大表一次
 
 # 多站点（0.7.0）：所有站点的 Engine 共用一个识别器（识别库、自定义规则只加载一份），访问日志行 ID 也共用一个计数器
 # （各站点的访问写进同一张 access_log，ID 不能撞）
+_classifier_reload_lock = threading.Lock()
 _shared: dict = {"classifier": None}
 _vid_lock = threading.Lock()
 _vid_last = [0]
@@ -237,23 +239,41 @@ class Engine:
 
     def reload_classifier(self):
         """识别库更新后热加载：建好新的识别器再整体替换，替换前后的流量都不会丢"""
-        with measure_job("reload_classifier"):
+        with measure_job("reload_classifier"), _classifier_reload_lock:
             self._reload_classifier()
 
     def _reload_classifier(self):
-        new = Classifier()
         with database.session() as db:
-            rules = db.scalars(select(CustomRule)).all()
+            rules = db.scalars(select(CustomRule).order_by(CustomRule.id)).all()
             for r in rules:
                 db.expunge(r)
-        new.load_custom(rules)
-        with self.lock:
-            _shared["classifier"] = new
-            self.__dict__.pop("_own_classifier", None)
-        # 只对某个站点生效的规则：交给各站点的 Engine
+
         from app.sites import registry
         engines = {e.site: e for e in registry.all()}
         engines.setdefault(self.site, self)
+        files = []
+        active = active_v2fly_file()
+        for path in (RULES_FILE, active):
+            stat = os.stat(path)
+            files.append((path, stat.st_mtime_ns, stat.st_size))
+        signature = (
+            tuple(files),
+            tuple((r.kind, r.pattern, r.app_id, r.app_name, r.category, r.site) for r in rules),
+            tuple(sorted((site, id(e)) for site, e in engines.items())),
+        )
+        if self.__dict__.get("_own_classifier") is None and signature == _shared.get("rule_signature"):
+            return
+        # 流量持续使用旧规则，直到新表构建成功；先释放可重算的缓存。
+        previous = _shared["classifier"]
+        previous.clear_cache()
+        previous_signature = _shared.get("rule_signature")
+        if previous_signature is not None and signature[0] == previous_signature[0]:
+            new = previous.with_custom_rules(rules)
+        else:
+            new = Classifier(extra_file=active, custom_rules=rules)
+        with self.lock:
+            _shared.update(classifier=new, rule_signature=signature)
+            self.__dict__.pop("_own_classifier", None)
         for e in engines.values():
             e.set_site_rules([r for r in rules if r.site == e.site])
 

@@ -97,3 +97,37 @@ class MemoryProfile:
             for stat in snapshot.compare_to(self.previous, "lineno")[:30]:
                 print(f"[memprofile] diff {stat}", flush=True)
         self.previous = snapshot
+
+@contextmanager
+def reclaim_after():
+    try:
+        yield
+    finally:
+        reclaim_memory()
+
+
+def reclaim_memory():
+    gc.collect()
+    if _malloc_trim is not None:
+        _malloc_trim(0)
+
+
+def _find_malloc_trim():
+    if sys.platform != "linux":
+        return None
+    import ctypes
+
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        # musl and other Linux allocators need no glibc-specific trim.
+        if not hasattr(libc, "gnu_get_libc_version"):
+            return None
+        trim = libc.malloc_trim
+        trim.argtypes = (ctypes.c_size_t,)
+        trim.restype = ctypes.c_int
+        return trim
+    except (OSError, AttributeError):
+        return None
+
+
+_malloc_trim = _find_malloc_trim()
