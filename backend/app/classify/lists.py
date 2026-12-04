@@ -371,8 +371,10 @@ class Lists:
                 continue
             mapping = tuple(self.map["owner"].items()) if sid == "bm7" else tuple(self._spec(sid))
             files = []
-            for name, _ in self._files(sid):
-                path = os.path.join(self._dir(sid), name)
+            # 待投票文件只有进入规则映射后才会影响索引。
+            ext = "list" if sid == "bm7" else "txt"
+            for name, _ in mapping:
+                path = os.path.join(self._dir(sid), f"{name}.{ext}")
                 try:
                     stat = os.stat(path)
                     files.append((path, stat.st_mtime_ns, stat.st_size))
@@ -444,7 +446,11 @@ class Lists:
             ok, failed = self._fetch_all(sid)
             changed = changed or ok > 0
             err = f"{failed} 个文件下载失败，继续用旧数据" if failed else ""
-            self.state[sid] = {**self.state.get(sid, {}), "error": err}
+            with self.lock:
+                state = self.state.setdefault(sid, {})
+                state["error"] = err
+                if state.get("count"):
+                    state["updated"] = self._stamp(sid)
         try:
             if self.resolve():   # 刚下载的新目录 / 列表投票定归属
                 changed = True

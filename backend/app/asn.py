@@ -7,6 +7,7 @@
 以及在实时连接 / 访问目标里显示远端 IP 的归属和国家。
 """
 import gzip
+import hashlib
 import ipaddress
 import os
 import threading
@@ -23,6 +24,8 @@ MAX_AGE = 86400
 class AsnDb:
     def __init__(self):
         self.lock = threading.Lock()
+        self._file_lock = threading.RLock()
+        self._loaded_file = None
         self._v4 = (array("Q"), array("Q"), array("I"), [])  # starts, ends, asn, 国家
         self._v6 = ([], [], array("I"), [])
         self.names: dict[int, str] = {}
@@ -35,10 +38,25 @@ class AsnDb:
     def path() -> str:
         return os.path.join(os.environ.get("DATA_DIR", "data"), "ip2asn-combined.tsv.gz")
 
+    @staticmethod
+    def _signature(path: str):
+        try:
+            stat = os.stat(path)
+        except FileNotFoundError:
+            return None
+        return os.path.abspath(path), stat.st_ino, stat.st_size, stat.st_mtime_ns
+
     def load(self, path: str | None = None) -> bool:
         path = path or self.path()
-        if not os.path.exists(path):
-            return False
+        with self._file_lock:
+            signature = self._signature(path)
+            if signature is None:
+                return False
+            if signature != self._loaded_file:
+                self._load(path, signature)
+            return True
+
+    def _load(self, path: str, signature) -> None:
         v4 = (array("Q"), array("Q"), array("I"), [])
         v6 = ([], [], array("I"), [])
         names: dict[int, str] = {}
@@ -64,10 +82,10 @@ class AsnDb:
                 n += 1
         with self.lock:
             self._v4, self._v6, self.names, self.rows = v4, v6, names, n
-            self.updated = int(os.path.getmtime(path))
+            self._loaded_file = signature
+            self.updated = signature[-1] // 1_000_000_000
             self._cache = {}
             self.version = getattr(self, "version", 0) + 1   # 分类结果缓存按它失效（加载前缓存的都是没有 ASN 的结论）
-        return True
 
     def lookup(self, ip: str) -> tuple[int, str, str] | None:
         """返回 (ASN, 国家代码, 名称)；查不到返回 None"""
@@ -92,12 +110,24 @@ class AsnDb:
         self._cache[ip] = res
         return res
 
+    @staticmethod
+    def _digest(path: str) -> bytes:
+        with gzip.open(path, "rb") as f:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: f.read(1 << 18), b""):
+                digest.update(chunk)
+            return digest.digest()
+
     def update(self, force: bool = False) -> bool:
         """文件超过一天就重新下载（先写临时文件，成功后替换）。返回是否有新数据。"""
+        with self._file_lock:
+            return self._update(force)
+
+    def _update(self, force: bool) -> bool:
         path = self.path()
-        if not force and os.path.exists(path) and time.time() - os.path.getmtime(path) < MAX_AGE:
-            if not self.rows:
-                self.load(path)
+        signature = self._signature(path)
+        if not force and signature and time.time() - signature[-1] / 1_000_000_000 < MAX_AGE:
+            self.load(path)
             return False
         tmp = path + ".part"
         try:
@@ -107,15 +137,28 @@ class AsnDb:
                 with open(tmp, "wb") as f:
                     for chunk in r.iter_bytes(1 << 16):
                         f.write(chunk)
-            with gzip.open(tmp, "rt") as f:  # 校验是完整的 gzip
-                f.readline()
+            downloaded = self._digest(tmp)  # 校验完整 gzip，忽略压缩包头部的时间等字段
+            try:
+                previous = self._digest(path)
+            except (OSError, EOFError):
+                previous = None
+            if downloaded == previous:
+                os.remove(tmp)
+                os.utime(path, None)
+                if signature == self._loaded_file:
+                    self._loaded_file = self._signature(path)
+                    self.updated = self._loaded_file[-1] // 1_000_000_000
+                else:
+                    self.load(path)
+                self.error = ""
+                return False
             os.replace(tmp, path)
             self.error = ""
         except Exception as e:  # noqa: BLE001  没有外网时保留旧数据
             self.error = f"{type(e).__name__}: {str(e)[:160]}"
             if os.path.exists(tmp):
                 os.remove(tmp)
-            if not self.rows:
+            if self._loaded_file is None:
                 self.load(path)
             return False
         return self.load(path)
