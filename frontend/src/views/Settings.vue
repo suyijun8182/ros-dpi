@@ -264,13 +264,19 @@
     <ScenePicker v-if="isAdmin && tab === 'system'" class="scene-pick" />
     <div class="panel" v-if="isAdmin && tab === 'system'" id="update">
       <div class="panel-h"><h2>{{ t('upd.title') }}</h2>
-        <span class="pill" :class="upd && upd.available ? 'ok' : 'grey'">
-          {{ upd ? (upd.available ? t('upd.available', { v: upd.latest }) : t('upd.uptodate')) : '…' }}</span></div>
+        <span v-if="upd?.available" class="pill ok">{{ t('upd.available', { v: upd.latest }) }}</span></div>
       <div class="panel-b form">
-        <div class="small muted">{{ t('upd.current', { v: upd ? upd.current : '-' }) }}<span v-if="upd && !upd.supported"> · {{ t('upd.docker') }}</span></div>
-        <div class="acts">
-          <span class="err" v-if="updErr">{{ updErr }}</span><span class="muted small" v-if="updMsg">{{ updMsg }}</span><span class="sp" />
-          <button class="btn primary" :disabled="!upd || !upd.available || !upd.supported || updating" @click="doUpdate">
+        <div v-if="upd" class="small muted">
+          {{ t('upd.current', { v: upd.current }) }}<span v-if="!upd.supported"> · {{ t('upd.docker') }}</span>
+          <span v-else-if="!upd.available"> · {{ t('upd.uptodate') }}</span>
+        </div>
+        <div v-else-if="updLoadErr" class="err small">{{ t('common.loadFail') }} · {{ updLoadErr }}</div>
+        <div v-else class="small muted">{{ t('common.loading') }}</div>
+        <div v-if="updErr" class="err small">{{ updErr }}</div>
+        <div v-if="updMsg" class="muted small">{{ updMsg }}</div>
+        <div v-if="upd?.supported && upd.available" class="acts">
+          <span class="sp" />
+          <button class="btn primary" :disabled="updating" @click="doUpdate">
             {{ updating ? t('upd.running') : t('upd.btn') }}</button>
         </div>
       </div>
@@ -451,6 +457,7 @@ async function testSources() {
 // 版本更新的状态要在下面的 watch（immediate）之前声明：直接打开 ?tab=system 时 watch 立刻调用 loadUpdate
 const upd = ref(null)
 const updErr = ref('')
+const updLoadErr = ref('')
 const updMsg = ref('')
 const updating = ref(false)
 // 社区共享库显示在“外部数据源”页：以前只在“系统”页加载共享状态，外部数据源页一直显示“等待首次同步”
@@ -471,7 +478,11 @@ async function save() {
 
 // ---------- 版本更新（debug18：Linux 二进制一键自更新） ----------
 async function loadUpdate() {
-  try { upd.value = await http.get('/system/update') } catch (e) { upd.value = { supported: false, available: false } }
+  updLoadErr.value = ''
+  try { upd.value = await http.get('/system/update') } catch (e) {
+    upd.value = null
+    updLoadErr.value = e.message
+  }
 }
 async function loadDeploys() {
   try { deploys.value = await http.get('/system/deployments') } catch (e) { deploys.value = null }
