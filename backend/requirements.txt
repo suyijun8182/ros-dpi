@@ -1,4 +1,6 @@
 fastapi==0.163.1
+# FastAPI 0.163.1 telemetry is incompatible with opentelemetry-api 1.46.
+opentelemetry-api>=1.45,<1.46
 starlette==1.3.1
 uvicorn[standard]==0.34.0
 sqlalchemy==2.0.36
