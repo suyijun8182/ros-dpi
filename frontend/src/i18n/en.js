@@ -457,7 +457,7 @@ export default {
   },
   cp: {
     syslog: 'Syslog forwarding', syslogHint: 'Sends the access log and audit events to a log platform (Graylog, ELK, a SIEM…) as they happen: one line per visit when it ends.',
-    host: 'Server', port: 'Port', proto: 'Protocol', sendAccess: 'Access log', sendEvents: 'Audit events',
+    host: 'Server address', port: 'Port', proto: 'Protocol', sendAccess: 'Access log', sendEvents: 'Audit events',
     format: 'Format: RFC 5424 with key=value fields such as device, ip, user, dest, app, up, down.',
     retention: 'Retention', retentionHint: 'Values set here override the RETENTION_*_DAYS environment variables. Chinese regulations (MPS Order 82) require at least 60 days of access logs.', days: 'days',
     r: { log: 'Access log', event: 'Audit events & operation log', minute: 'Per-minute detail', hour: 'Hourly totals', day: 'Daily totals', domain: 'Domain detail' },

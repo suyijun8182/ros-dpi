@@ -8,9 +8,18 @@
         <div class="panel-b form">
           <div class="faint small">{{ t('cp.syslogHint') }}</div>
           <div class="row">
-            <input class="input grow addr" v-model="c.syslog.host" :placeholder="t('cp.host')" :aria-label="t('cp.host')" />
-            <input class="input w num" type="number" min="1" max="65535" v-model.number="c.syslog.port" :aria-label="t('cp.port')" />
-            <select class="input w" v-model="c.syslog.proto" :aria-label="t('cp.proto')"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
+            <div class="field grow">
+              <label for="syslog-host">{{ t('cp.host') }}</label>
+              <input id="syslog-host" class="input addr" v-model="c.syslog.host" />
+            </div>
+            <div class="field w">
+              <label for="syslog-port">{{ t('cp.port') }}</label>
+              <input id="syslog-port" class="input num" type="number" min="1" max="65535" v-model.number="c.syslog.port" />
+            </div>
+            <div class="field w">
+              <label for="syslog-proto">{{ t('cp.proto') }}</label>
+              <select id="syslog-proto" class="input" v-model="c.syslog.proto"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
+            </div>
           </div>
           <div class="row">
             <label class="chk"><input type="checkbox" v-model="c.syslog.access" /> {{ t('cp.sendAccess') }}</label>
@@ -91,7 +100,8 @@ onMounted(load)
 .form { display: grid; gap: 10px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row .sp { flex: 1; }
-.grow { flex: 1; min-width: 160px; }
+.field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.grow { flex: 1 1 160px; min-width: 0; }
 .w { width: 96px; }
 .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); cursor: pointer; }
 .okc { color: var(--ok); }
