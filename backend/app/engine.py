@@ -980,6 +980,9 @@ class Engine:
         # Classifier is shared across sites unless explicitly overridden.
         classifier = getattr(self.classifier, "_base", self.classifier)
         counts["classifier_cache"] = len(classifier._cache)
+        from app.asn import asndb
+        with asndb.lock:
+            counts["asn_cache"] = len(asndb._cache)
         with self._lan_lock:
             counts["lan_cache"] = len(self._lan_cache)
         return counts
@@ -991,6 +994,23 @@ class Engine:
                           for name in self._memory_tables})
         classifier = getattr(self.classifier, "_base", self.classifier)
         sizes["classifier_cache"] = classifier.cache_bytes()
+        from app.asn import asndb
+        from app.classify.lists import lists
+        from app.classify.local import local
+        from app.classify.sources import sources
+
+        sizes.update(asndb.memory_bytes())
+        with local.lock:
+            for name in ("ips", "domains", "community", "community_domains"):
+                index = getattr(local, name)
+                sizes["local_" + name] = (estimate_cache_bytes(index) if isinstance(index, dict)
+                                          else index.memory_bytes())
+            sizes["local_hits"] = estimate_cache_bytes(local._ip_hits) + estimate_cache_bytes(local._domain_hits)
+        sizes["china"] = sources.china.memory_bytes()
+        sizes["source_ranges"] = sources.ips.memory_bytes()
+        sizes["lists"] = lists.cat.memory_bytes()
+        sizes["bm7_ranges"] = lists.bm7_ips.memory_bytes()
+        sizes["bm7_domains"] = estimate_cache_bytes(lists.bm7_suffix) + estimate_cache_bytes(lists.bm7_full)
         with self._lan_lock:
             sizes["lan_cache"] = estimate_cache_bytes(self._lan_cache)
         return sizes

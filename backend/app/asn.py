@@ -11,10 +11,13 @@ import hashlib
 import ipaddress
 import os
 import socket
+import sys
 import threading
 import time
 from array import array
 from bisect import bisect_right
+from collections import OrderedDict
+from functools import lru_cache
 
 import httpx
 
@@ -37,18 +40,80 @@ def _packed_ip(value: str) -> bytes:
         return ipaddress.ip_address(value).packed
 
 
+CACHE_LIMIT = 4096
+
+
+class _Countries:
+    def __init__(self):
+        self.ids = array("H")
+        self.labels = []
+
+    def __getitem__(self, i):
+        return self.labels[self.ids[i]]
+
+
+class _Names:
+    """ASN 按高位分页，页内直接寻址。相同名称只存一份 UTF-8。"""
+
+    def __init__(self):
+        self.pages = {}
+        self.count = 0
+        self.blob = bytearray()
+        self.offsets = array("I", [0])
+        # 缓存常用名称，按名称下标共享解码结果。
+        blob, offsets = self.blob, self.offsets
+
+        @lru_cache(512)
+        def decode(i):
+            return blob[offsets[i - 1]:offsets[i]].decode()
+
+        self.decode = decode
+
+    def add(self, asn, name, labels):
+        page = self.pages.get(asn >> 8)
+        if page is None:
+            page = self.pages[asn >> 8] = array("I", [0]) * 256
+        if not page[asn & 255]:
+            page[asn & 255] = labels.setdefault(name, len(labels) + 1)
+            self.count += 1
+
+    def finish(self, labels):
+        for name in labels:
+            self.blob.extend(name.encode())
+            self.offsets.append(len(self.blob))
+
+    def get(self, asn, default=None):
+        page = self.pages.get(asn >> 8)
+        if page is not None and (i := page[asn & 255]):
+            return self.decode(i)
+        return default
+
+    def __getitem__(self, asn):
+        value = self.get(asn)
+        if value is None:
+            raise KeyError(asn)
+        return value
+
+    def __len__(self):
+        return self.count
+
+    def memory_bytes(self):
+        return (sys.getsizeof(self.pages) + sum(map(sys.getsizeof, self.pages.values()))
+                + sys.getsizeof(self.blob) + sys.getsizeof(self.offsets))
+
+
 class AsnDb:
     def __init__(self):
         self.lock = threading.Lock()
         self._file_lock = threading.RLock()
         self._loaded_file = None
-        self._v4 = (array("I"), array("I"), array("I"), [])  # starts, ends, ASN, 国家
-        self._v6 = (bytearray(), bytearray(), array("I"), [])  # 每个 IPv6 地址占 16 字节
-        self.names: dict[int, str] = {}
+        self._v4 = (array("I"), array("I"), array("I"), _Countries())  # starts, ends, ASN, 国家
+        self._v6 = (bytearray(), bytearray(), array("I"), _Countries())  # 每个 IPv6 地址占 16 字节
+        self.names = _Names()
         self.rows = 0
         self.updated = 0
         self.error = ""
-        self._cache: dict[str, tuple | None] = {}
+        self._cache = OrderedDict()
 
     @staticmethod
     def path() -> str:
@@ -73,11 +138,11 @@ class AsnDb:
             return True
 
     def _load(self, path: str, signature) -> None:
-        v4 = (array("I"), array("I"), array("I"), [])
-        v6 = (bytearray(), bytearray(), array("I"), [])
-        names: dict[int, str] = {}
-        labels: dict[str, str] = {}
-        countries: dict[str, str] = {}
+        v4 = (array("I"), array("I"), array("I"), _Countries())
+        v6 = (bytearray(), bytearray(), array("I"), _Countries())
+        names = _Names()
+        labels = {}
+        countries = {}
         n = 0
         with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -101,15 +166,17 @@ class AsnDb:
                     t[0].extend(start)
                     t[1].extend(end.rjust(16, b"\0"))
                 t[2].append(asn)
-                t[3].append(countries.setdefault(p[3], p[3]))
-                if asn not in names:
-                    names[asn] = labels.setdefault(p[4], p[4])
+                t[3].ids.append(countries.setdefault(p[3], len(countries)))
+                names.add(asn, p[4], labels)
                 n += 1
+        v4[3].labels = v6[3].labels = list(countries)
+        names.finish(labels)
+        del labels
         with self.lock:
             self._v4, self._v6, self.names, self.rows = v4, v6, names, n
             self._loaded_file = signature
             self.updated = signature[-1] // 1_000_000_000
-            self._cache = {}
+            self._cache = OrderedDict()
             self.version = getattr(self, "version", 0) + 1   # 分类结果缓存按它失效（加载前缓存的都是没有 ASN 的结论）
 
     def lookup(self, ip: str) -> tuple[int, str, str] | None:
@@ -118,32 +185,51 @@ class AsnDb:
         with self.lock:
             if not self.rows:
                 return None
-            v4, v6, names, cache = self._v4, self._v6, self.names, self._cache
-        hit = cache.get(ip, False)
-        if hit is not False:
-            return hit
+            cache = self._cache
+            if type(cache) is dict:  # 兼容旧索引快照
+                cache = self._cache = OrderedDict(cache)
+            hit = cache.get(ip, False)
+            if hit is not False:
+                cache.move_to_end(ip)
+                return hit
+            v4, v6, names = self._v4, self._v6, self.names
         try:
-            a = ipaddress.ip_address(ip)
+            if not isinstance(ip, str) or (":" not in ip and (ip.startswith("0") or ".0" in ip)):
+                packed = ipaddress.ip_address(ip).packed
+            else:
+                packed = _packed_ip(ip)
         except ValueError:
             return None
-        if a.version == 4:
+        if len(packed) == 4:
             starts, ends, numbers, countries = v4
-            x = int(a)
+            x = int.from_bytes(packed, "big")
             i = bisect_right(starts, x) - 1
             matched = i >= 0 and x <= ends[i]
         else:
             starts, ends, numbers, countries = v6
-            packed = a.packed
             i = bisect_right(range(len(numbers)), packed, key=lambda j: starts[j * 16:(j + 1) * 16]) - 1
             matched = i >= 0 and packed <= ends[i * 16:(i + 1) * 16]
         res = None
         if matched:
             asn = numbers[i]
             res = (asn, countries[i], names.get(asn, ""))
-        if len(cache) > 200_000:
-            cache.clear()
-        cache[ip] = res
+        with self.lock:
+            if cache is self._cache:
+                cache[ip] = res
+                cache.move_to_end(ip)
+                if len(cache) > CACHE_LIMIT:
+                    cache.popitem(last=False)
         return res
+
+    def memory_bytes(self):
+        from app.memory import estimate_cache_bytes
+        with self.lock:
+            size = 0
+            for starts, ends, numbers, countries in (self._v4, self._v6):
+                size += sum(map(sys.getsizeof, (starts, ends, numbers)))
+                size += sys.getsizeof(countries.ids if isinstance(countries, _Countries) else countries)
+            size += self.names.memory_bytes() if isinstance(self.names, _Names) else estimate_cache_bytes(self.names)
+            return {"asn_index": size, "asn_cache": estimate_cache_bytes(self._cache)}
 
     @staticmethod
     def _digest(path: str) -> bytes:

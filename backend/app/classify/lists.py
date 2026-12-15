@@ -20,15 +20,12 @@
 环境变量 BM7_DB / HAGEZI_DB / UT1_DB 可分别关闭（默认开）。
 """
 import filecmp
-import hashlib
 import ipaddress
 import os
 import re
 import threading
 import time
 import urllib.parse
-from array import array
-from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -36,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import yaml
 
+from app.classify.compact import Builder, Domains, domain_key as _h
 from app.classify.sources import _Ranges
 
 MAP_FILE = os.path.join(os.path.dirname(__file__), "bm7_map.yaml")
@@ -122,10 +120,6 @@ META = {
 }
 
 
-def _h(name: str) -> int:
-    return int.from_bytes(hashlib.blake2b(name.encode(), digest_size=8).digest(), "little")
-
-
 def _suffixes(name: str | None) -> list[str]:
     """完整域名在前，逐级去掉左边一段；单段名不参与匹配"""
     if not name:
@@ -144,40 +138,18 @@ def _is_domain(s: str) -> bool:
         return True
 
 
-class _HashTable:
+class _HashTable(Domains):
     """域名 → 应用：排序的 64 位哈希数组 + 应用下标（碰撞概率可忽略：65 万条 / 2^64）"""
-
-    def __init__(self):
-        self.keys, self.vals, self.apps = array("Q"), array("H"), []
 
     @classmethod
     def build(cls, lists: Iterable[tuple[str, Iterable[str]]]) -> "_HashTable":
-        """lists 按优先级排列：[(应用, [域名…])]；同一域名取最靠前的"""
-        t = cls()
-        idx = {}
-        packed = []
-        for prio, (app, domains) in enumerate(lists):
-            ai = idx.setdefault(app, len(idx))
-            for d in domains:
-                packed.append((_h(d) << 32) | (prio << 16) | ai)   # 先按哈希、再按优先级排序
-        packed.sort()
-        last = None
-        for x in packed:
-            k = x >> 32
-            if k != last:
-                t.keys.append(k)
-                t.vals.append(x & 0xFFFF)
-                last = k
-        t.apps = list(idx)
-        return t
-
-    def __len__(self):
-        return len(self.keys)
-
-    def get(self, name: str) -> str | None:
-        k = _h(name)
-        i = bisect_left(self.keys, k)
-        return self.apps[self.vals[i]] if i < len(self.keys) and self.keys[i] == k else None
+        """同一域名取最靠前的列表，即使应用在多个列表中重复。"""
+        builder = Builder(first=True)
+        for app, domains in lists:
+            i = builder.app_id(app)
+            for domain in domains:
+                builder.add(_h(domain), i)
+        return builder.finish(cls)
 
     def lookup(self, name: str | None) -> tuple[str, int] | None:
         """最长后缀匹配，返回 (应用, 命中的后缀段数)"""

@@ -15,6 +15,7 @@ import heapq
 import ipaddress
 import json
 import os
+import sys
 import threading
 import time
 from array import array
@@ -22,20 +23,25 @@ from bisect import bisect_right
 
 import httpx
 
+from app.classify.compact import DomainSet
+
 MAX_AGE = 24 * 3600
 CN_WEB = "cn_web"   # 国内网站（域名在国内域名列表里）
 CN_NET = "cn_net"   # 国内网络（IP 在国内段里，但没有域名）
 
 
-def _parse_china(text: str) -> set[str]:
+def _parse_china(lines) -> DomainSet:
     """dnsmasq 格式：server=/domain/114.114.114.114"""
-    out = set()
-    for line in text.splitlines():
-        if line.startswith("server=/"):
-            parts = line.split("/")
-            if len(parts) >= 3 and parts[1]:
-                out.add(parts[1].lower().strip("."))
-    return out
+    def domains():
+        for line in lines:
+            if line.startswith("server=/"):
+                parts = line.split("/")
+                if len(parts) >= 3 and parts[1]:
+                    yield parts[1].lower().strip(".")
+
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    return DomainSet(domains())
 
 
 def _parse_cidrs(text: str) -> list[str]:
@@ -117,6 +123,10 @@ class _Ranges:
             t[2][:] = [s[2] for s in segs]
         self._raw = {4: [], 6: []}
 
+    def memory_bytes(self):
+        size = sum(map(sys.getsizeof, self._v4 + self._v6))
+        return size + sum(sum(map(sys.getsizeof, values)) for values in self._v6[:2])
+
     def lookup(self, ip: str) -> str | None:
         try:
             a = ipaddress.ip_address(ip)
@@ -161,7 +171,7 @@ def _enabled(sid: str) -> bool:
 class Sources:
     def __init__(self):
         self.lock = threading.Lock()
-        self.china: set[str] = set()
+        self.china = DomainSet()
         self.ips = _Ranges()
         self.state: dict[str, dict] = {}   # 来源 id -> {count, updated, error}
         self.version = 0                   # 每次重新加载 +1，分类器据此清掉缓存
@@ -172,7 +182,7 @@ class Sources:
     # ---------- 加载 ----------
     def load(self):
         """从数据目录读已下载的文件（没有就空着）；单个文件坏了不影响其它来源。"""
-        china: set[str] = set()
+        china = DomainSet()
         ips = _Ranges()
         state: dict[str, dict] = {}
         for sid, fname, _urls, parse, app in SPECS:
@@ -180,20 +190,18 @@ class Sources:
                 continue
             path = os.path.join(self._data_dir(), fname)
             try:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    text = f.read()
                 st = {"count": 0, "updated": int(os.path.getmtime(path)), "error": ""}
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    data = parse(f if sid == "cnlist" else f.read())
             except OSError:
                 continue
-            try:
-                data = parse(text)
             except (ValueError, KeyError, TypeError) as e:
                 state[sid] = {**st, "count": self.state.get(sid, {}).get("count", 0),
                               "error": f"解析失败：{type(e).__name__}"}
                 continue
             n = 0
             if sid == "cnlist":
-                china = set(data)
+                china = data
                 n = len(china)
             else:
                 for cidr in data:
@@ -276,7 +284,7 @@ class Sources:
     def reset(self):
         """测试用：清空内存数据。"""
         with self.lock:
-            self.china, self.ips, self.state = set(), _Ranges(), {}
+            self.china, self.ips, self.state = DomainSet(), _Ranges(), {}
             self.version += 1
 
 

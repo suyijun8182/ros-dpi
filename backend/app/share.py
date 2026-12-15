@@ -22,6 +22,7 @@
 import gzip
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import os
@@ -31,11 +32,15 @@ import threading
 import time
 import uuid
 from collections import defaultdict
+from contextlib import closing
+from heapq import heappush, heapreplace
 
 import httpx
 from sqlalchemy import delete, func, select
 
-from app.classify.local import _is_ip, _v6key
+from app.classify.compact import Builder, IPBuilder
+from app.classify.local import READ_BATCH, _v6key
+from app.classify.votes import Votes
 from app.config import get_settings
 from app.models import CustomRule, HostDomainDay, Setting, ShareDeployment, ShareDomain, ShareEntry
 
@@ -173,6 +178,10 @@ def _shareable_ip(ip: str) -> bool:
         a = ipaddress.ip_address(ip)
     except ValueError:
         return False
+    return _public(a)
+
+
+def _public(a):
     return not (a.is_private or a.is_reserved or a.is_multicast or a.is_loopback or a.is_link_local)
 
 
@@ -182,36 +191,82 @@ def _under(dom: str, patterns: set[str]) -> bool:
     return any(".".join(parts[i:]) in patterns for i in range(len(parts)))
 
 
-def export_entries(engine, db) -> tuple[list[dict], list[dict]]:
-    """本地自学习库整理成投票：host_domain_day 里的行按字节数取最多的应用。
-    IP 条目 IPv4 按精确地址、IPv6 按 /64 前缀（精确地址在不同网络间几乎不重复，凑不满投票）；域名条目按精确域名"""
-    classifier = engine.classifier
-    ip_votes: dict = defaultdict(dict)
-    dom_votes: dict = defaultdict(dict)
-    # 手动归类的域名默认不贡献（debug26）：没勾「贡献给社区」的域名规则命中的域名一律不报
+def _ranked(votes):
+    # 总字节相同按第一次看到该键的行号，应用同票则由桶内原始顺序决定。
+    heap = []
+    for key, app, amount, order in votes.winners():
+        item = (amount, -order, key, app)
+        if len(heap) < MAX_UPLOAD:
+            heappush(heap, item)
+        elif heap and item > heap[0]:
+            heapreplace(heap, item)
+    heap.sort(reverse=True)
+    return heap
+
+
+def _export(engine, db):
     private = {r.pattern for r in db.scalars(select(CustomRule).where(CustomRule.kind == "domain"))
                if not r.share}
-    rows = db.execute(select(HostDomainDay.domain, HostDomainDay.app, func.sum(HostDomainDay.bytes))
-                      .group_by(HostDomainDay.domain, HostDomainDay.app)).all()
-    for dom, app, b in rows:
-        if not dom or not _is_shareable_app(classifier, app):
-            continue
-        if _is_ip(dom):
-            if not _shareable_ip(dom):
-                continue
-            per = ip_votes[_v6key(dom) or dom]
-        else:
-            dom = dom.lower().rstrip(".")
-            if private and _under(dom, private):
-                continue
-            per = dom_votes[dom]
-        per[app] = per.get(app, 0) + int(b or 0)
+    allowed, apps = {}, []
+    with closing(Votes()) as ips, closing(Votes()) as domains:
+        rows = db.execute(select(HostDomainDay.domain, HostDomainDay.app, func.sum(HostDomainDay.bytes))
+                          .group_by(HostDomainDay.domain, HostDomainDay.app)
+                          .execution_options(yield_per=READ_BATCH))
+        try:
+            for order, (dom, app, b) in enumerate(rows):
+                if not dom:
+                    continue
+                if app not in allowed:
+                    if _is_shareable_app(engine.classifier, app):
+                        allowed[app] = len(apps)
+                        apps.append(app)
+                    else:
+                        allowed[app] = None
+                i = allowed[app]
+                if i is None:
+                    continue
+                try:
+                    addr = ipaddress.ip_address(dom) if ":" in dom or dom[-1].isdigit() else None
+                except ValueError:
+                    addr = None
+                if addr is not None:
+                    if _public(addr):
+                        ips.add(_v6key(dom) if addr.version == 6 else dom, i, int(b or 0), order)
+                else:
+                    dom = dom.lower().rstrip(".")
+                    if not private or not _under(dom, private):
+                        domains.add(dom, i, int(b or 0), order)
+        finally:
+            rows.close()
+        # 每次只展开一类，调用方消费完再取下一类。
+        for field, votes in (("ip", ips), ("domain", domains)):
+            yield field, ((key, apps[i], amount) for amount, _, key, i in _ranked(votes))
 
-    def pack(votes, field):
-        out = [{field: k, "app": max(p, key=p.get), "bytes": sum(p.values())} for k, p in votes.items()]
-        out.sort(key=lambda x: -x["bytes"])
-        return out[:MAX_UPLOAD]
-    return pack(ip_votes, "ip"), pack(dom_votes, "domain")
+
+def export_entries(engine, db) -> tuple[list[dict], list[dict]]:
+    """主站直接使用列表；普通实例逐条压缩。"""
+    entries, domains = ([{field: key, "app": app, "bytes": amount} for key, app, amount in rows]
+                        for field, rows in _export(engine, db))
+    return entries, domains
+
+
+def _payload(engine, db, with_votes):
+    from app import __version__
+    out = io.BytesIO()
+    quote = json.encoder.encode_basestring
+    with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=6) as gz, io.BufferedWriter(gz, 65536) as body:
+        body.write(('{"version":' + quote(__version__)).encode())
+        if with_votes:
+            for field, rows in _export(engine, db):
+                body.write(b',"entries":[' if field == "ip" else b',"domains":[')
+                for i, (key, app, amount) in enumerate(rows):
+                    if i:
+                        body.write(b",")
+                    body.write(('{"' + field + '":' + quote(key) + ',"app":' + quote(app)
+                                + ',"bytes":' + str(amount) + '}').encode())
+                body.write(b']')
+        body.write(b'}')
+    return out.getvalue()
 
 
 def _merge_library_row(field, row, ips, domains):
@@ -222,12 +277,18 @@ def _merge_library_row(field, row, ips, domains):
         return
     if field == "entries":
         ip = str(row.get("ip", ""))
-        if _shareable_ip(ip[:-3] if ip.endswith("/64") else ip):
-            ips[ip] = app
+        try:
+            addr = ipaddress.ip_address(ip[:-3] if ip.endswith("/64") else ip)
+        except ValueError:
+            return
+        if _public(addr):
+            ips.add(ip, app, addr)
+            return "ip", ip, app
     else:
         domain = str(row.get("domain", "")).lower().rstrip(".")
         if _DOMAIN_RE.match(domain):
             domains[domain] = app
+            return "domain", domain, app
 
 
 def _install_library(ips, domains) -> tuple[int, int]:
@@ -238,11 +299,11 @@ def _install_library(ips, domains) -> tuple[int, int]:
 
 def apply_library(data: dict) -> tuple[int, int]:
     """把社区库并入本地自学习库的社区层（本地实测优先，社区只补空白）。"""
-    ips, domains = {}, {}
+    ips, domains = IPBuilder(), Builder()
     for field in ("entries", "domains"):
         for row in (data or {}).get(field) or ():
             _merge_library_row(field, row, ips, domains)
-    return _install_library(ips, domains)
+    return _install_library(ips.finish(), domains.finish())
 
 
 class _LibraryReader:
@@ -298,9 +359,9 @@ class _LibraryReader:
             self._refill()
 
 
-def _read_library(chunks, metadata=None):
+def _read_library(chunks, metadata=None, cache=None):
     reader = _LibraryReader(chunks)
-    ips, domains, etag = {}, {}, ""
+    ips, domains, etag = IPBuilder(), Builder(), ""
     reader.expect("{")
     if reader.peek() != "}":
         while True:
@@ -309,18 +370,33 @@ def _read_library(chunks, metadata=None):
             field = reader.value()
             reader.expect(":")
             if field in ("entries", "domains"):
-                (ips if field == "entries" else domains).clear()
+                if field == "entries":
+                    ips = IPBuilder()
+                else:
+                    domains = Builder()
+                if cache is not None:
+                    cache.write(',"' + field + '":[')
+                    comma = False
                 if reader.peek() == "[":
                     reader.expect("[")
                     if reader.peek() != "]":
                         while True:
-                            _merge_library_row(field, reader.value(), ips, domains)
+                            entry = _merge_library_row(field, reader.value(), ips, domains)
+                            if cache is not None and entry:
+                                key, value, app = entry
+                                if comma:
+                                    cache.write(",")
+                                cache.write(json.dumps({key: value, "app": app}, ensure_ascii=False,
+                                                       separators=(",", ":")))
+                                comma = True
                             if reader.peek() != ",":
                                 break
                             reader.expect(",")
                     reader.expect("]")
                 elif reader.value() is not None:
                     raise ValueError(f"Invalid community library {field}")
+                if cache is not None:
+                    cache.write("]")
             else:
                 value = reader.value()
                 if field == "hub" and metadata is not None:
@@ -333,7 +409,7 @@ def _read_library(chunks, metadata=None):
     reader.expect("}")
     if reader.peek() is not None:
         raise ValueError("Extra data after community library")
-    return ips, domains, etag
+    return ips.finish(), domains.finish(), etag
 
 
 def _cache_path() -> str:
@@ -361,28 +437,65 @@ def load_cached_library(base=None, previous=None):
             _install_client(ips, domains, etag)
 
 
-def _save_cache(ips: dict, domains: dict, etag: str, base: str):
+class _LibraryCache:
+    """只处理本地文件错误，下载和解析错误仍由调用方处理。"""
+
+    def __init__(self, path):
+        self.file = None
+        self.error = None
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            self.file = open(path, "w", encoding="utf-8")
+        except OSError as e:
+            self.error = str(e)
+
+    def write(self, text):
+        if self.error is None:
+            try:
+                self.file.write(text)
+            except OSError as e:
+                self.error = str(e)
+
+    def close(self):
+        if self.file is not None:
+            try:
+                try:
+                    if self.error is None:
+                        self.file.flush()
+                finally:
+                    self.file.close()
+            except OSError as e:
+                self.error = str(e)
+
+
+def _download_library(chunks, etag, base, generation):
+    """手动和定时同步共用临时文件。缓存失败不影响完整下载的社区库。"""
     path = _cache_path()
     tmp = path + ".tmp"
-    try:
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write('{"hub":' + json.dumps(hashlib.sha256(base.encode()).hexdigest()) + ',"etag":' + json.dumps(etag))
-            for field, key, mapping in (("entries", "ip", ips), ("domains", "domain", domains)):
-                f.write(',"' + field + '":[')
-                for i, (value, app) in enumerate(mapping.items()):
-                    if i:
-                        f.write(",")
-                    json.dump({key: value, "app": app}, f, ensure_ascii=False, separators=(",", ":"))
-                f.write("]")
-            f.write("}")
-        os.replace(tmp, path)
-    except OSError as e:
-        print(f"[share] 社区库缓存写入失败：{e}", flush=True)
+    with _cache_write_lock:
+        cache = _LibraryCache(tmp)
         try:
-            os.remove(tmp)
-        except OSError:
-            pass
+            with closing(cache):
+                cache.write('{"hub":' + json.dumps(hashlib.sha256(base.encode()).hexdigest())
+                            + ',"etag":' + json.dumps(etag))
+                ips, domains, _ = _read_library(chunks, cache=cache)
+                cache.write("}")
+            with _client_lock:
+                if generation != _client["generation"]:
+                    return None
+                if cache.error is None:
+                    try:
+                        os.replace(tmp, path)
+                    except OSError as e:
+                        cache.error = str(e)
+                if cache.error is not None:
+                    print(f"[share] 社区库缓存写入失败：{cache.error}", flush=True)
+                return _install_client(ips, domains, etag)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 # ---------- 社区主站 ----------
@@ -715,7 +828,6 @@ def _register(c: httpx.Client, base: str, db) -> tuple[str, str]:
 
 def client_cycle(engine, db) -> dict | None:
     """普通实例一轮同步：注册（首次）→ 心跳（每 6 小时带投票）→ 拉社区库 → 拉部署量"""
-    from app import __version__
     base = hub_url(db)
     generation = _client_config(base, True)
     if not base:
@@ -725,11 +837,8 @@ def client_cycle(engine, db) -> dict | None:
         if not iid or not token or _setting(db, "share_client_hub") != base:   # 换了主站要重新注册
             iid, token = _register(c, base, db)
             _client["votes_ts"] = 0
-        body: dict = {"version": __version__}
         with_votes = time.time() - _client["votes_ts"] >= VOTES_EVERY
-        if with_votes:
-            body["entries"], body["domains"] = export_entries(engine, db)
-        payload = gzip.compress(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(), 6)
+        payload = _payload(engine, db, with_votes)
 
         def send(i, t):
             return c.post(base + API + "/report", content=payload,
@@ -740,6 +849,7 @@ def client_cycle(engine, db) -> dict | None:
             iid, token = _register(c, base, db)
             r = send(iid, token)
         r.raise_for_status()
+        del payload
         with _client_lock:
             if generation != _client["generation"]:
                 return None
@@ -753,15 +863,11 @@ def client_cycle(engine, db) -> dict | None:
                 n_ip, n_dom = st["community_ips"], st["community_domains"]
             else:
                 r.raise_for_status()
-                ips, domains, _ = _read_library(r.iter_text(chunk_size=1 << 16))
-                etag = r.headers.get("etag", "")
-                with _client_lock:
-                    if generation != _client["generation"]:
-                        return None
-                    n_ip, n_dom = _install_client(ips, domains, etag)
-                with _cache_write_lock:
-                    if _client.get("ips") is ips:
-                        _save_cache(ips, domains, etag, base)
+                result = _download_library(r.iter_text(chunk_size=1 << 16), r.headers.get("etag", ""),
+                                           base, generation)
+                if result is None:
+                    return None
+                n_ip, n_dom = result
         r = c.get(base + API + "/stats")
         r.raise_for_status()
         st = {k: int(r.json().get(k) or 0) for k in ("total", "online", "offline")}
