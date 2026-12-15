@@ -6,7 +6,7 @@ import threading
 import time
 from collections import Counter, OrderedDict, defaultdict
 
-from sqlalchemy import bindparam, delete, func, insert, select, tuple_, update
+from sqlalchemy import bindparam, delete, func, insert, literal_column, select, text, tuple_, update
 from sqlalchemy.exc import DataError, IntegrityError
 
 from app import timeutil
@@ -1109,11 +1109,38 @@ def _is_ip(x: str) -> bool:
         return False
 
 
+def _purge_by_site(db, table, cut):
+    # 沿主键跳到下一站，已删除站点的残留数据也要清。
+    site, ts = table.c.site, table.c.ts
+    first = select(func.min(site))
+    slug = db.scalar(first)
+    while slug is not None:
+        if db.get_bind().dialect.name == "mysql":
+            # SQLAlchemy 2.0.36 的 Delete 不支持 mysql_limit。
+            stmt = text(f"DELETE FROM `{table.name}` WHERE site=:site AND ts<:cut LIMIT :n").bindparams(
+                site=slug, cut=cut, n=CLEANUP_BATCH)
+        else:
+            # SQLite 用覆盖索引取 rowid，避免复合主键 IN 只用到 site。同一时间桶也严格限量。
+            rowid = literal_column("rowid")
+            batch = select(rowid).select_from(table).where(site == slug, ts < cut).limit(CLEANUP_BATCH)
+            stmt = table.delete().where(rowid.in_(batch))
+        # 无过期数据时只读，避免 SQLite 空删也要等写锁。
+        probe = select(ts).where(site == slug, ts < cut).limit(1)
+        while db.scalar(probe) is not None:
+            n = db.execute(stmt).rowcount
+            db.commit()
+            if n < CLEANUP_BATCH:
+                break
+        slug = db.scalar(first.where(site > slug))
+
+
 def _purge(db, model, col, days: int):
-    """按保留期删除 model 中 col < cutoff 的行，按主键分批（先查主键再删，MySQL / SQLite 都支持）。"""
+    """按保留期分批删除，每批单独提交。"""
     if days <= 0:
         return
     cut = int(time.time()) - days * 86400
+    if model in (TrafficMinute, TrafficHour, TrafficDay, HostDomainDay):
+        return _purge_by_site(db, model.__table__, cut)
     pks = list(model.__table__.primary_key.columns)
     while True:
         rows = db.execute(select(*pks).where(col < cut).limit(CLEANUP_BATCH)).all()
