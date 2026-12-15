@@ -1,7 +1,7 @@
 """通知渠道（照搬 EasySub：14 种渠道、字段名、发送实现都和 EasySub 一致，磁贴选择、可用未保存的配置测试）。
 
 配置保存在 settings 表 notify_config：{渠道: {enabled, ...字段}}；免打扰在 notify_prefs：{quiet_from, quiet_to}。
-返回给前端时密钥类字段只显示开头并以“…”结尾，保存时以“…”结尾的值表示沿用原值。
+返回给前端时密钥类字段只显示开头并以“…”结尾，保存时仅与原遮罩匹配的值沿用原值。
 """
 import base64
 import hashlib
@@ -13,6 +13,7 @@ import ssl
 import threading
 import time
 import urllib.parse
+from collections import Counter, defaultdict
 from datetime import datetime
 from email.header import Header
 from email.mime.text import MIMEText
@@ -47,7 +48,7 @@ DEFAULTS: dict[str, dict] = {
 CHANNEL_TYPES = tuple(DEFAULTS)
 SECRET = {"url", "urls", "secret", "bot_token", "password", "token", "sendkey", "app_secret", "proxy"}
 # 改了这些“发往哪里”的字段时，被遮住的密钥不能沿用旧值——否则把地址改成自己的服务器就能套出已保存的密钥
-ADDRESS = {"api_base", "server", "host", "proxy_base", "proxy"}
+ADDRESS = {"api_base", "server", "host", "proxy_base", "proxy", "url"}
 REQUIRED = {"telegram": ["bot_token", "chat_id"], "feishu": ["app_id", "app_secret", "chat_ids"],
             "qq": ["app_id", "app_secret"], "bark": ["urls"], "email": ["host", "to"], "pushplus": ["token"],
             "serverchan": ["sendkey"], "dingtalk": ["url"], "discord": ["url"], "slack": ["url"],
@@ -156,26 +157,84 @@ def mask(cfg: dict[str, dict]) -> dict[str, dict]:
             for t, c in cfg.items()}
 
 
-def unmask(new: dict, old: dict) -> dict:
-    """以“…”结尾的值（列表按位置）沿用原值；发送地址改了时不沿用（要求重新填写密钥）"""
+_REENTER = "改了发送地址，请重新填写密钥 / 令牌"
+
+
+def _looks_masked(value) -> bool:
+    return isinstance(value, str) and len(value) == 13 and value.endswith("…")
+
+
+def _url_list(values, old, shown):
+    # 删行和重排会改变下标。只有同一遮罩的所有位置都没变时，才按位置区分重名项。
+    choices = defaultdict(set)
+    positions = defaultdict(list)
+    current = defaultdict(list)
+    for i, (url, label) in enumerate(zip(old, shown)):
+        choices[label].add(url)
+        positions[label].append(i)
+    for i, v in enumerate(values):
+        current[v].append(i)
+    urls = []
+    for i, v in enumerate(values):
+        if _looks_masked(v):
+            matches = choices[v]
+            if len(matches) == 1:
+                v = next(iter(matches))
+            elif matches and current[v] == positions[v]:
+                v = old[i]
+            else:
+                raise ValueError("无法确定原来的 URL，请重新填写")
+        urls.append(v)
+    return urls
+
+
+def unmask(new: dict, old: dict, channel: str | None = None) -> dict:
+    """先还原遮罩，再检查密钥将要发往的实际地址。"""
     out = dict(new)
-    masked = any((isinstance(new.get(k), str) and new[k].endswith("…")) or
-                 (isinstance(new.get(k), list) and any(isinstance(x, str) and x.endswith("…") for x in new[k]))
-                 for k in SECRET)
-    if masked and any(str(new.get(k) or "").rstrip("…") != str(old.get(k) or "")[:len(str(new.get(k) or "").rstrip("…"))]
-                      for k in ADDRESS if k in new and not str(new.get(k) or "").endswith("…")):
-        raise ValueError("改了发送地址，请重新填写密钥 / 令牌")
+    shown = mask({"old": old})["old"]
+    reused = False
+    for k in SECRET.intersection(new) - {"urls"}:
+        # 旧页面的遮罩不能当成新密钥，已存的真实值也可能恰好是这种形状。
+        v = new[k].strip() if isinstance(new[k], str) else new[k]
+        if v == old.get(k) or not _looks_masked(v):
+            continue
+        if v != shown.get(k):
+            raise ValueError("通知配置已变更，请重新填写密钥或地址")
+        out[k] = old[k]
+        if k != "url":
+            reused = True
+
     if isinstance(new.get("headers"), list):
-        oh = old.get("headers") if isinstance(old.get("headers"), list) else []
-        out["headers"] = [{**h, "value": oh[i].get("value", "")} if isinstance(h, dict) and str(h.get("value") or "").endswith("…")
-                          and i < len(oh) and isinstance(oh[i], dict) else h for i, h in enumerate(new["headers"])]
-    for k in SECRET & set(new):
-        v, o = new[k], old.get(k)
-        if isinstance(v, list):
-            ol = o if isinstance(o, list) else []
-            out[k] = [ol[i] if isinstance(x, str) and x.endswith("…") and i < len(ol) else x for i, x in enumerate(v)]
-        elif isinstance(v, str) and v.endswith("…"):
-            out[k] = o or ""
+        by_key = defaultdict(set)
+        for h, label in zip(old.get("headers") or [], shown.get("headers") or []):
+            if isinstance(h, dict):
+                by_key[(h.get("key"), label["value"])].add(h.get("value"))
+        headers = []
+        for h in new["headers"]:
+            v = h.get("value") if isinstance(h, dict) else None
+            if v == "…" or _looks_masked(v):
+                matches = by_key[(h.get("key"), v)]
+                if len(matches) != 1:
+                    raise ValueError("请求头已变更，请重新填写请求头的值")
+                h = {**h, "value": next(iter(matches))}
+                reused = True
+            headers.append(h)
+        out["headers"] = headers
+
+    if isinstance(new.get("urls"), list):
+        values = [str(x).strip() for x in new["urls"] if str(x).strip()]
+        previous = old.get("urls") or []
+        out["urls"] = _url_list(values, previous, shown.get("urls") or [])
+        if reused and Counter(out["urls"]) - Counter(previous):
+            raise ValueError(_REENTER)
+
+    def address(cfg, key):
+        return str(cfg.get(key) or "").strip().rstrip("/")
+
+    # 企业微信的自建应用密钥只发往 API 代理，与群机器人 URL 无关。
+    fields = ADDRESS - {"url"} if channel == "wecom" else ADDRESS
+    if reused and any(address(out, k) != address(old, k) for k in fields):
+        raise ValueError(_REENTER)
     return out
 
 

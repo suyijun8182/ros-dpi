@@ -311,7 +311,7 @@ export default {
     },
   },
   users: {
-    sites: 'Sites', allSites: 'All sites', sitesHint: 'Viewers only see the ticked sites; admins see all sites.',
+    sites: 'Sites', allSites: 'All sites', noSites: 'No sites assigned', sitesHint: 'Viewers only see the ticked sites; admins see all sites.',
     title: 'Users', info: 'Admins can change all settings, rules and names, and manage users. Regular users can only view monitoring, the access log and reports, and change their own password.',
     list: 'Users', add: 'Add user', edit: 'Edit user {name}', role: 'Role', created: 'Created', lastLogin: 'Last sign-in', me: 'you',
     roles: { admin: 'Admin', user: 'User' },
@@ -476,6 +476,8 @@ export default {
     tab: { status: 'Status', access: 'Setup & check', sources: 'External sources', system: 'Scenario & network', users: 'Users', compliance: 'Logging & retention', account: 'My account' },
     title: 'Settings', network: 'Network', lan: 'LAN ranges', lanHint: 'One per line. Addresses in these ranges are treated as LAN hosts. Ranges on non-WAN router interfaces are added automatically (grey).',
     lanAuto: 'Auto-detected', wan: 'WAN interface', wanHint: 'Used for the WAN rate. Leave empty to detect from the default route.',
+    collectorInvalid: 'Invalid COLLECTOR_ALLOWED entries ({items}) were ignored. Only valid sources are accepted. Separate IP addresses or CIDR networks with commas.',
+    collectorBlocked: 'No valid COLLECTOR_ALLOWED entries ({items}). All collector packets are blocked. Separate IP addresses or CIDR networks with commas.',
     wanDetected: 'Detected: {name}', status: 'Status', collector: 'Flow collector (IPFIX)', dns: 'App identification: DNS + SNI (TZSP)',
     ros: 'RouterOS API', ok: 'OK', waiting: 'Waiting for data', disabled: 'Not configured', error: 'Error', test: 'Test',
     flows: 'Flows processed', dropped: 'Dropped (LAN-to-LAN / router)', exporters: 'Exporters', dnsAnswers: 'DNS answers',

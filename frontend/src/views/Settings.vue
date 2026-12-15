@@ -21,6 +21,9 @@
 
     <div class="panel" v-if="sys && tab === 'status'">
       <div class="panel-h">{{ t('settings.status') }}<span class="sp" /><button class="btn sm" @click="loadSys">{{ t('common.refresh') }}</button></div>
+      <div v-if="s?.collector_invalid?.length" class="panel-b err" role="alert">
+        {{ t(s.collector_blocked ? 'settings.collectorBlocked' : 'settings.collectorInvalid', { items: s.collector_invalid.join(', ') }) }}
+      </div>
       <div class="panel-b grid g2">
         <div class="stc">
           <div class="st-h"><span class="dot" :class="sys.collector.flow_ok ? 'on' : 'warn'" />{{ t('settings.collector') }}

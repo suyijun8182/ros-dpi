@@ -111,7 +111,7 @@ class SiteClassifier:
         return app or self._base.classify(remote_ip, proto, port, qname, cname)
 
 
-def parse_cidrs(text: str) -> list:
+def parse_cidrs(text: str, *, invalid: list[str] | None = None) -> list:
     nets = []
     for part in (text or "").replace("\n", ",").split(","):
         part = part.strip()
@@ -119,7 +119,8 @@ def parse_cidrs(text: str) -> list:
             try:
                 nets.append(ipaddress.ip_network(part, strict=False))
             except ValueError:
-                pass
+                if invalid is not None:
+                    invalid.append(part)
     return nets
 
 
@@ -135,9 +136,19 @@ class Engine:
             _shared["classifier"] = Classifier()
         self.lock = threading.Lock()
         self._flush_lock = threading.Lock()
+        self._retired = False
         # CNAME 链里挑能认出应用的那一跳（按当时的识别器）
         dnsmap.cname_matcher = lambda name: self.classifier.match_domain(name)
-        self.allowed_sources = parse_cidrs(s.collector_allowed) if s.collector_allowed else []
+        allowed = s.collector_allowed.strip()
+        self.collector_invalid: list[str] = []
+        self.allowed_sources = parse_cidrs(allowed, invalid=self.collector_invalid)
+        self.collector_blocked = bool(allowed and not self.allowed_sources)
+        if self.collector_blocked and not self.collector_invalid:
+            self.collector_invalid.append(allowed)  # 只有分隔符也不是留空
+        if self.collector_invalid and site == DEFAULT_SITE:
+            action = "没有有效项，拒绝所有采集来源" if self.collector_blocked else "只接受有效项"
+            print(f"[engine] COLLECTOR_ALLOWED 无效项：{self.collector_invalid!r}，{action}。"
+                  "请用英文逗号分隔 IP 或 CIDR 网段，例如 192.168.88.1,10.0.0.0/24", flush=True)
         self.ros_managed = False   # 配了 ROS 轮询时 IP→MAC 以路由器的 ARP / 租约为准
         self.lan_cidrs_text = s.lan_cidrs
         self.lan_nets = parse_cidrs(s.lan_cidrs)
@@ -306,7 +317,7 @@ class Engine:
         """采集端口的来源白名单（COLLECTOR_ALLOWED，逗号分隔的 IP / 网段）：留空表示不限制。
         设了以后，只收路由器发来的 IPFIX / TZSP——内网其它主机伪造模板、流量、DNS 应答的包直接丢弃"""
         if not self.allowed_sources:
-            return True
+            return not self.collector_blocked
         try:
             a = ipaddress.ip_address(addr)
         except ValueError:
@@ -314,6 +325,8 @@ class Engine:
         return any(a.version == n.version and a in n for n in self.allowed_sources)
 
     def on_ipfix(self, data: bytes, exporter: str):
+        if self._retired:
+            return
         if not self.source_allowed(exporter):
             self.stats["rejected"] = self.stats.get("rejected", 0) + 1
             return
@@ -329,6 +342,8 @@ class Engine:
 
     def on_tzsp(self, data: bytes, addr: str | None = None):
         """TZSP 镜像包：DNS 应答（udp 源端口 53）或连接首包（TLS / QUIC 握手，取 SNI）。"""
+        if self._retired:
+            return
         if addr is not None and not self.source_allowed(addr):
             self.stats["rejected"] = self.stats.get("rejected", 0) + 1
             return
@@ -406,6 +421,8 @@ class Engine:
 
     def add_dns_answer(self, client: str, qname: str, ips: list, cnames: list, source: str = "sniff"):
         """一条 DNS 应答（来自 TZSP 嗅探或 MosDNS 审计日志）：全网 IP 表 + 终端自己的 (终端, IP) 对应"""
+        if self._retired:
+            return
         now = int(time.time())
         if not qname or len(qname) > 253:   # 合法域名最长 253：超长的是伪造包，别让它进内存表和会话
             return
@@ -431,6 +448,8 @@ class Engine:
         remote = dst if dst and _is_ip(dst) else (host if host and _is_ip(host) else "")
         node, group, rule, names = route
         with self.lock:
+            if self._retired:
+                return
             app = self.classifier.classify(dst or "0.0.0.0", proto, dport, qname, None)
             if app in GENERIC_APPS:
                 app = next((a for a in map(self.classifier.app_by_label, names) if a), app)
@@ -490,6 +509,8 @@ class Engine:
 
     def add_flow(self, r: dict, now: float):
         """调用方持有 self.lock。返回 (host_key, app, direction) 便于测试。"""
+        if self._retired:
+            return
         src, dst = r.get("src"), r.get("dst")
         post_src, post_dst = r.get("post_src"), r.get("post_dst")
         proto = r.get("proto", 0)
@@ -668,6 +689,17 @@ class Engine:
         return out
 
     # ---------- 落库 ----------
+    def retire_locked(self):
+        """调用方持有 _flush_lock，等落库和审计都结束后才能丢弃缓冲。"""
+        with self.lock:
+            self._retired = True
+            self._pending = None
+            for buf in (self._buf, self._dom, self._dom_ip, self._seen, self._ipdest, self._unm,
+                        self.sessions, self.visits, self._closed_visits):
+                buf.clear()
+            self.finished_visits = []
+            self.dns.take_dirty()
+
     def flush(self, now: float | None = None, final: bool = False):
         if not database.is_configured():
             return  # 安装向导完成前先留在内存里，配置好后的第一次落库一起写入
@@ -676,7 +708,8 @@ class Engine:
             print("[engine] 上一次落库 30 秒还没结束，这次跳过", flush=True)
             return
         try:
-            self._flush(now, final)
+            if not self._retired:  # 调度线程可能在删站之前就拿到了引用
+                self._flush(now, final)
         finally:
             self._flush_lock.release()
 
@@ -721,7 +754,8 @@ class Engine:
         # 上次落库失败遗留的数据按各自的时间桶排队、依次写入（只合并同一时间桶的，跨天不会记错日期）；
         # 数据库故障超过 PENDING_MAX_AGE 秒的部分放弃
         queue: list[dict] = []
-        for p in (self._pending or []) + [payload]:
+        self._pending = (self._pending or []) + [payload]  # 合并中断时也保留本次数据
+        for p in self._pending:
             if now - p.get("fail_ts", now) > PENDING_MAX_AGE:
                 print(f"[engine] 数据库已 {int(now - p['fail_ts'])} 秒写不进去，"
                       f"放弃遗留的 {len(p['visits'])} 条访问、{len(p['buf'])} 组流量", flush=True)
@@ -733,20 +767,28 @@ class Engine:
                     queue[-1]["fail_ts"] = fail_ts
             else:
                 queue.append(p)
-        self._pending = None
-        for i, p in enumerate(queue):
-            new_hosts = self._write_payload(p)
-            if new_hosts is None:
-                for q in queue[i:]:
-                    q.setdefault("fail_ts", now)
-                self._pending = queue[i:]
-                return
-            if p["finished"]:
-                from app import compliance
-                compliance.send_visits(p["finished"], site=self.site)
-            if self.audit:
-                # 审计规则：按这一分钟的流量和新出现的终端检查
-                self.audit.evaluate(p["buf"], p["dom"], new_hosts, now, site=self.site)
+        committed = 0
+        try:
+            for p in queue:
+                new_hosts = self._write_payload(p)
+                if new_hosts is None:
+                    break
+                committed += 1  # 主数据已经提交，后续出错也不能重复累加
+                if p["finished"]:
+                    try:
+                        from app import compliance
+                        compliance.send_visits(p["finished"], site=self.site)
+                    except Exception as ex:  # noqa: BLE001
+                        print(f"[engine] 站点 {self.site} Syslog 发送失败：{type(ex).__name__}", flush=True)
+                if self.audit:
+                    try:
+                        self.audit.evaluate(p["buf"], p["dom"], new_hosts, now, site=self.site)
+                    except Exception as ex:  # noqa: BLE001
+                        print(f"[engine] 站点 {self.site} 审计失败：{type(ex).__name__}", flush=True)
+        finally:
+            self._pending = queue[committed:] or None
+            for q in self._pending or ():
+                q.setdefault("fail_ts", now)
 
     def _write_payload(self, p: dict) -> list | None:
         """写一份落库数据，返回新出现的终端；数据库暂时不可用时返回 None（留到下次重试）"""

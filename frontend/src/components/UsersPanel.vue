@@ -9,13 +9,13 @@
     <div class="tbl-wrap">
       <table class="tbl">
         <thead><tr><th>{{ t('login.username') }}</th><th>{{ t('users.role') }}</th>
-          <th v-if="siteState.multi">{{ t('users.sites') }}</th><th class="m-hide">{{ t('users.created') }}</th>
+          <th v-if="showSites">{{ t('users.sites') }}</th><th class="m-hide">{{ t('users.created') }}</th>
           <th class="m-hide">{{ t('users.lastLogin') }}</th><th /></tr></thead>
         <tbody>
           <tr v-for="u in list" :key="u.id">
             <td><b>{{ u.username }}</b><span v-if="u.username === auth.username" class="faint small"> · {{ t('users.me') }}</span></td>
             <td><span class="pill" :class="u.role === 'admin' ? 'ok' : 'grey'">{{ t('users.roles.' + u.role) }}</span></td>
-            <td v-if="siteState.multi" class="small">{{ u.role === 'admin' ? t('users.allSites') : (u.sites || []).map(siteName).join('、') || '-' }}</td>
+            <td v-if="showSites" class="small">{{ u.role === 'admin' ? t('users.allSites') : (u.sites || []).map(siteName).join('、') || t('users.noSites') }}</td>
             <td class="m-hide num small muted">{{ u.created ? datetime(u.created) : '-' }}</td>
             <td class="m-hide num small muted">{{ u.last_login ? ago(u.last_login) : t('common.never') }}</td>
             <td class="r nowrap">
@@ -41,8 +41,8 @@
             <b>{{ t('users.roles.' + r) }}</b><span class="faint small">{{ t('users.roleHint.' + r) }}</span>
           </label>
         </div>
-        <!-- 多站点：普通用户只能看勾选的站点；管理员看全部 -->
-        <template v-if="siteState.multi && form.role === 'user'">
+        <!-- 删站后即使只剩一个站点，也要能给失去授权的账号补选 -->
+        <template v-if="editSites">
           <label>{{ t('users.sites') }}</label>
           <div class="sites">
             <label v-for="x in siteState.list" :key="x.slug" class="site" :class="{ on: form.sites.includes(x.slug) }">
@@ -70,7 +70,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import http, { auth } from '../api.js'
 import { ago, datetime } from '../format.js'
@@ -83,6 +83,10 @@ const err = ref('')
 const form = ref(null)
 const formErr = ref('')
 const ask = ref(null)
+const unassigned = u => u.role === 'user' && !u.sites?.length
+const showSites = computed(() => siteState.multi || list.value.some(unassigned))
+const editSites = computed(() => form.value?.role === 'user' &&
+  (siteState.multi || list.value.some(u => u.id === form.value.id && unassigned(u))))
 
 async function load() {
   try { list.value = await http.get('/auth/users'); err.value = '' } catch (e) { err.value = e.message }
@@ -93,7 +97,7 @@ async function save() {
   formErr.value = ''
   const f = form.value
   try {
-    const sites = siteState.multi && f.role === 'user' ? { sites: f.sites } : {}
+    const sites = editSites.value ? { sites: f.sites } : {}
     if (f.id) await http.put(`/auth/users/${f.id}`, { role: f.role, password: f.password || null, ...sites })
     else await http.post('/auth/users', { username: f.username, role: f.role, password: f.password, ...sites })
     form.value = null

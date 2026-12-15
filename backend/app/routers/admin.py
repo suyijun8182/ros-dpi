@@ -377,6 +377,7 @@ def get_settings_api(db: Session = Depends(get_db)):
                       "day": s.retention_day_days, "domain": s.retention_domain_days},
         "ros": {"url": integrations._no_userinfo(ros["ros_url"]), "user": ros["ros_user"],
                 "has_password": bool(ros["ros_password"]), "verify_tls": ros["ros_verify_tls"], "source": ros["source"]},
+        "collector_invalid": eng.collector_invalid, "collector_blocked": eng.collector_blocked,
         "ports": {"http": s.http_port, "ipfix": s.ipfix_port, "tzsp": s.tzsp_port},
         "share_enabled": _get(db, "share_enabled", "1" if s.share_enabled else "0") == "1",
         "share_hub_url": _get(db, "share_hub_url", ""),
@@ -498,9 +499,9 @@ def _save_settings(req, request, user, db):
         share.kick(share.run_once)
     if req.wan_interface is not None:
         _site_row(db).wan_interface = req.wan_interface.strip() or None
-        db.flush()
-        registry.load(db)
     oplog.log(db, request, user, "settings", req.model_dump(exclude_none=True))
+    if req.wan_interface is not None:
+        registry.load(db)  # 提交后再等重载锁，避免与删站等待的落库互锁
     return get_settings_api(db)
 
 

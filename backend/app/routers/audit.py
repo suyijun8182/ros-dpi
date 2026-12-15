@@ -283,10 +283,10 @@ class NotifyTest(BaseModel):
 
 
 def _clean(t: str, c: dict, old: dict) -> dict:
-    """只保留该渠道认识的字段，类型按默认值转换；以“…”结尾的密钥沿用原值"""
+    """只保留该渠道认识的字段，类型按默认值转换；与旧遮罩匹配的密钥沿用原值"""
     base = notify.DEFAULTS[t]
     try:
-        c = notify.unmask(c, old)
+        c = notify.unmask(c, old, t)
     except ValueError as e:
         raise HTTPException(400, f"{notify_name(t)}：{e}") from None
     out = {"enabled": bool(c.get("enabled"))}
@@ -350,7 +350,7 @@ def put_notify(req: NotifyIn, request: Request, user: str = Depends(current_user
 
 @router.post("/notify/test")
 def test_notify(req: NotifyTest):
-    """测试一个渠道；带了 config 就用这份（可以是还没保存的），密钥以“…”结尾时沿用已保存的值"""
+    """测试一个渠道；带了 config 就用这份（可以是还没保存的），密钥与旧遮罩匹配时沿用已保存的值"""
     if req.channel not in notify.DEFAULTS:
         raise HTTPException(400, "未知的渠道")
     old = notify.load_config()[req.channel]
@@ -363,7 +363,7 @@ def test_notify(req: NotifyTest):
 
 
 def _draft(channel: str, config: dict | None) -> dict:
-    """前端还没保存的配置：只保留认识的字段，密钥以“…”结尾时沿用已保存的值（不校验必填）"""
+    """前端还没保存的配置：只保留认识的字段，密钥与旧遮罩匹配时沿用已保存的值（不校验必填）"""
     old = notify.load_config()[channel]
     return _clean(channel, {**(config or old), "enabled": False}, old)
 

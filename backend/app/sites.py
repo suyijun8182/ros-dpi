@@ -8,6 +8,7 @@ import ipaddress
 import json
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 
 from sqlalchemy import delete, select
 
@@ -49,6 +50,7 @@ def split_sources(text: str | None) -> list[str]:
 class SiteRegistry:
     def __init__(self):
         self.lock = threading.Lock()
+        self._reload_lock = threading.RLock()
         self.engines: dict[str, Engine] = {DEFAULT_SITE: default_engine}
         self.pollers: dict[str, RosPoller] = {DEFAULT_SITE: default_poller}
         self.info: dict[str, dict] = {DEFAULT_SITE: {"slug": DEFAULT_SITE, "name": "默认站点", "enabled": True,
@@ -63,10 +65,28 @@ class SiteRegistry:
         if db is None:
             with database.session() as s:
                 return self.load(s)
-        rows = db.scalars(select(Site).order_by(Site.sort, Site.created, Site.slug)).all()
-        self.apply([{"slug": r.slug, "name": r.name, "enabled": bool(r.enabled), "sources": split_sources(r.sources),
-                     "lan_cidrs": r.lan_cidrs or "", "sort": r.sort or 0, "wan_interface": r.wan_interface or "",
-                     "ros": ros_values(r)} for r in rows])
+        with self._reload_lock:
+            rows = db.scalars(select(Site).order_by(Site.sort, Site.created, Site.slug)).all()
+            self.apply([{"slug": r.slug, "name": r.name, "enabled": bool(r.enabled), "sources": split_sources(r.sources),
+                         "lan_cidrs": r.lan_cidrs or "", "sort": r.sort or 0, "wan_interface": r.wan_interface or "",
+                         "ros": ros_values(r)} for r in rows])
+
+    @contextmanager
+    def deleting(self, slug, db):
+        # 串行化重载和删除，等落库时不能占用注册表锁或数据库写锁。
+        with self._reload_lock:
+            e = self.get(slug)
+            with e._flush_lock if e else nullcontext():
+                yield
+                # 仅在提交成功后退役。回滚时保留原缓冲，下一轮继续落库。
+                if e:
+                    e.retire_locked()
+            with self.lock:
+                self.engines.pop(slug, None)
+                p = self.pollers.pop(slug, None)
+            if p:
+                p.configure("", "", "", False)  # 使还在路上的轮询结果失效
+            self.load(db)
 
     def apply(self, sites: list[dict]):
         env_lan = get_settings().lan_cidrs
@@ -86,8 +106,7 @@ class SiteRegistry:
                     self.pollers[slug] = p
             for slug in list(self.engines):
                 if slug not in info and slug != DEFAULT_SITE:
-                    removed.append(self.engines.pop(slug))
-                    self.pollers.pop(slug, None)
+                    removed.append((self.engines.pop(slug), self.pollers.pop(slug, None)))
             for slug, s in info.items():
                 lan = s.get("lan_cidrs") or env_lan
                 e = self.engines[slug]
@@ -114,11 +133,11 @@ class SiteRegistry:
                 default_engine.reload_rules()
             except Exception as ex:  # noqa: BLE001
                 print(f"[sites] 加载站点规则失败：{type(ex).__name__}: {ex}", flush=True)
-        for e in removed:   # 删掉的站点：把内存里还没写的先写掉
-            try:
-                e.flush(final=True)
-            except Exception as ex:  # noqa: BLE001
-                print(f"[sites] 移除站点前落库失败：{type(ex).__name__}: {ex}", flush=True)
+        for e, p in removed:
+            with e._flush_lock:
+                e.retire_locked()
+            if p:
+                p.configure("", "", "", False)
 
     def load_state(self):
         default_engine.load_state()

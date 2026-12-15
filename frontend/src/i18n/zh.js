@@ -311,7 +311,7 @@ export default {
     },
   },
   users: {
-    sites: '可访问的站点', allSites: '全部站点', sitesHint: '普通用户只能看勾选的站点的数据；管理员能看全部站点。',
+    sites: '可访问的站点', allSites: '全部站点', noSites: '未授权', sitesHint: '普通用户只能看勾选的站点的数据；管理员能看全部站点。',
     title: '用户管理', info: '管理员可以修改所有设置、规则和名称，管理用户；普通用户只能查看监控、访问日志和报表，可以修改自己的密码。',
     list: '用户列表', add: '新建用户', edit: '编辑用户 {name}', role: '角色', created: '创建时间', lastLogin: '最近登录', me: '当前账号',
     roles: { admin: '管理员', user: '普通用户' },
@@ -476,6 +476,8 @@ export default {
     tab: { status: '运行状态', access: '接入与自检', sources: '外部数据源', system: '场景与网络', users: '用户管理', compliance: '日志与留存', account: '我的账号' },
     title: '系统设置', network: '网络', lan: 'LAN 网段', lanHint: '每行一个，属于这些网段的地址被视为内网终端。路由器上非 WAN 接口的地址段会自动补充（下方灰色）。',
     lanAuto: '自动发现', wan: 'WAN 接口', wanHint: '用于显示 WAN 实时速率，留空则按默认路由自动识别。',
+    collectorInvalid: 'COLLECTOR_ALLOWED 中的无效项已忽略（{items}），只接受有效来源。请用英文逗号分隔 IP 或 CIDR 网段。',
+    collectorBlocked: 'COLLECTOR_ALLOWED 没有有效项（{items}），所有采集包都被拒绝。请用英文逗号分隔 IP 或 CIDR 网段。',
     wanDetected: '当前识别为：{name}', status: '运行状态', collector: '流量采集 (IPFIX)', dns: '应用识别：DNS + SNI (TZSP)',
     ros: 'RouterOS API', ok: '正常', waiting: '等待数据', disabled: '未配置', error: '异常', test: '测试连接',
     flows: '已处理流', dropped: '丢弃（内网/路由器自身）', exporters: '发送端', dnsAnswers: 'DNS 应答',

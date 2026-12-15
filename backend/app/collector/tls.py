@@ -10,6 +10,7 @@ import ipaddress
 import struct
 import time
 from collections import OrderedDict
+from weakref import WeakSet
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -309,14 +310,18 @@ class SniExtractor:
 
     TTL = 10            # 未完成的重组最多等 10 秒
     MAX_PENDING = 20000
+    MAX_PENDING_BYTES = 32 * 1024 * 1024
+    # 各站点在同一 UDP 事件循环收包，共享预算，不让缓存延长已删站点的寿命。
+    _active = WeakSet()
 
     def __init__(self):
         self._tcp: OrderedDict[tuple, tuple[int, dict[int, bytes], float]] = OrderedDict()
         self._quic: OrderedDict[tuple, tuple[dict[int, bytes], float]] = OrderedDict()
+        self._pending_bytes = 0
         self.stats = {"tls": 0, "quic": 0, "no_sni": 0}
 
     def feed(self, src: str, dst: str, proto: int, l4: bytes, now: float | None = None):
-        now = now or time.time()
+        now = time.time() if now is None else now
         if proto == 6:
             return self._feed_tcp(src, dst, l4, now)
         if proto == 17 and len(l4) >= 8:
@@ -330,39 +335,23 @@ class SniExtractor:
         if len(seg) < 20:
             return None
         sport, dport, seq = struct.unpack_from("!HHI", seg, 0)
-        data = seg[(seg[12] >> 4) * 4:]
-        if not data:
+        start = (seg[12] >> 4) * 4
+        if start >= len(seg):
             return None
         key = (src, sport, dst, dport)
+        self._gc(now)
         st = self._tcp.get(key)
         if st is None:
-            if data[0] != 0x16 or len(data) < 2 or data[1] != 0x03:
-                return None  # 不是 TLS 握手的开头（可能是之后的数据包，忽略）
+            if seg[start:start + 2] != b"\x16\x03":
+                return None
             st = (seq, {}, now)
-            self._tcp[key] = st
-            self._gc(self._tcp, now)
-        seq0, parts, _t = st
-        off_ = (seq - seq0) & 0xFFFFFFFF
-        # 重组上限：ClientHello 不会超过 16KB、也不会拆成很多段；超出就放弃这条，
-        # 免得有人对同一四元组塞几千个不相邻的段，让每包都排序拼接（CPU 平方增长）
-        if off_ > MAX_HELLO or len(parts) >= MAX_PARTS:
-            self._tcp.pop(key, None)
-            return None
-        parts[off_] = data
-        stream = b""
-        for off in sorted(parts):
-            if off > len(stream):
-                break
-            stream += parts[off][len(stream) - off:]
+        offset = (seq - st[0]) & 0xFFFFFFFF
+        # GRO 合并的大段可能在握手之后还带了应用数据，只取握手窗口。
+        frames = [(offset, memoryview(seg)[start:])]
         try:
-            sni = tls_records_sni(stream)
+            sni = self._assemble(self._tcp, key, st, frames, tls_records_sni)
         except Truncated:
-            if len(stream) > 16384:
-                self._tcp.pop(key, None)
             return None
-        except (struct.error, IndexError):
-            sni = None
-        self._tcp.pop(key, None)
         if not sni:
             self.stats["no_sni"] += 1
             return None
@@ -377,38 +366,67 @@ class SniExtractor:
         if not got:
             return None
         dcid, frames = got
-        key = (src, sport, dst, dport, dcid)
-        st = self._quic.get(key)
-        if st is None:
-            st = ({}, now)
-            self._quic[key] = st
-            self._gc(self._quic, now)
-        parts = st[0]
-        for o, d in frames:
-            if o > MAX_HELLO or len(parts) >= MAX_PARTS:
-                self._quic.pop(key, None)
-                return None
-            parts[o] = d
-        stream = b""
-        for off in sorted(parts):
-            if off > len(stream):
-                break
-            stream += parts[off][len(stream) - off:]
+        key = (src, sport, dst, dport, bytes(dcid))
+        self._gc(now)
+        st = self._quic.get(key, ({}, now))
         try:
-            sni = client_hello_sni(stream)
+            sni = self._assemble(self._quic, key, st, frames, client_hello_sni)
         except Truncated:
-            if len(stream) > MAX_HELLO:
-                self._quic.pop(key, None)
             return None
-        except (struct.error, IndexError):
-            sni = None
-        self._quic.pop(key, None)
         if not sni:
             self.stats["no_sni"] += 1
             return None
         self.stats["quic"] += 1
         return src, sport, dst, dport, sni, "quic"
 
-    def _gc(self, d: OrderedDict, now: float):
-        while d and (len(d) > self.MAX_PENDING or now - next(iter(d.values()))[-1] > self.TTL):
-            d.popitem(last=False)
+    def _assemble(self, cache, key, state, frames, parse):
+        parts = state[-2]
+        # 在临时副本上拼接，仅未完成的握手占用缓存。
+        pending = parts.copy()
+        for off, data in frames:
+            if off >= MAX_HELLO or (off not in pending and len(pending) >= MAX_PARTS):
+                self._drop(cache, key)
+                return None
+            pending[off] = bytes(data[:MAX_HELLO - off])  # 不保留指向整包的切片
+        stream = b""
+        for off in sorted(pending):
+            if off > len(stream):
+                break
+            stream += pending[off][len(stream) - off:]
+        try:
+            sni = parse(stream)
+        except Truncated:
+            # 重传可能与已有片段重叠，先尝试解析，只有确需缓存时才按实际占用限额。
+            size = sum(map(len, pending.values()))
+            if len(stream) < MAX_HELLO and 0 < size <= MAX_HELLO:
+                self._pending_bytes += size - sum(map(len, parts.values()))
+                cache[key] = (*state[:-2], pending, state[-1])
+                self._active.add(self)
+                self._trim(cache)
+            else:
+                self._drop(cache, key)
+            raise
+        except (struct.error, IndexError):
+            sni = None
+        self._drop(cache, key)
+        return sni
+
+    def _drop(self, cache, key):
+        state = cache.pop(key, None)
+        if state:
+            self._pending_bytes -= sum(map(len, state[-2].values()))
+
+    def _gc(self, now):
+        for cache in (self._tcp, self._quic):
+            while cache and now - next(iter(cache.values()))[-1] > self.TTL:
+                self._drop(cache, next(iter(cache)))
+
+    def _trim(self, cache):
+        while len(cache) > self.MAX_PENDING:
+            self._drop(cache, next(iter(cache)))
+        active = list(self._active)
+        while sum(x._pending_bytes for x in active) > self.MAX_PENDING_BYTES:
+            # 每个队列都按首包时间排列，只需比较队首。
+            queues = ((x, q) for x in active for q in (x._tcp, x._quic) if q)
+            owner, oldest = min(queues, key=lambda item: next(iter(item[1].values()))[-1])
+            owner._drop(oldest, next(iter(oldest)))

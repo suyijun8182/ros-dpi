@@ -166,6 +166,8 @@ def edit_user(uid: int, req: UserPatch, request: Request, user: str = Depends(re
         if req.role == "user" and (u.role or "admin") == "admin" and _admins(db) <= 1:
             raise HTTPException(400, "至少要保留一个管理员")
         u.role = req.role
+        if req.role == "user" and req.sites is None:
+            _set_sites(db, u, None, "user")  # 仅降权时补唯一站点，多站点保留原授权
     if req.password:
         u.password_hash = pwd.hash(req.password)
     if req.password or req.role:

@@ -289,7 +289,7 @@ Linux 一键安装写在 `/etc/ros-dpi.env`，Docker 写在 compose 的 `environ
 | `ROS_VERIFY_TLS` | `false` | 是否校验 RouterOS 的 HTTPS 证书，网页可改 |
 | `ROS_POLL_SECONDS` / `ROS_RATE_SECONDS` | 30 / 5 | 完整轮询间隔 / WAN 口速率采样间隔（秒） |
 | `WAN_INTERFACE` | 自动 | WAN 接口名，默认按默认路由判断 |
-| `COLLECTOR_ALLOWED` | 空 | 采集端口只收这些地址的包（一般填路由器 IP）；留空不限制 |
+| `COLLECTOR_ALLOWED` | 空 | 用英文逗号分隔 IP 或 CIDR 网段（如 192.168.88.1,10.0.0.0/24），留空不限制，非空时只接受有效项，全部无效则拒绝所有采集包 |
 
 **外部数据源**（都可在网页填写）
 
@@ -408,7 +408,7 @@ Create a read-only API token under **Settings → Users → API tokens** (it nev
 
 ### Security notes
 
-Set `COLLECTOR_ALLOWED=<router IP>` if untrusted devices share the LAN. Don't expose port 8080 to the internet directly — put it behind an HTTPS reverse proxy. Give RouterOS a read-only user only.
+Set `COLLECTOR_ALLOWED=<router IP>` if untrusted devices share the LAN. Separate IP addresses or CIDR networks with commas. A blank list allows all sources, a mixed list accepts only valid entries, and a nonempty list with no valid entries blocks all collector packets. Don't expose port 8080 to the internet directly — put it behind an HTTPS reverse proxy. Give RouterOS a read-only user only.
 
 All environment variables are listed in the [Chinese section](#环境变量).
 

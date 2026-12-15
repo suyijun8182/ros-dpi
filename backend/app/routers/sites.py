@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app import database, integrations, oplog
+from app import database, integrations, oplog, sitectx
 from app.database import get_db
 from app.models import (DEFAULT_SITE, AuditRule, CustomRule, Setting, Site, UnknownSource, UserSite)
 from app.scoping import SITE_MODELS
@@ -172,28 +172,29 @@ def edit_site(slug: str, req: SiteIn, request: Request, user: str = Depends(requ
 def delete_site(slug: str, req: SiteDelete, request: Request, user: str = Depends(require_admin),
                 db: Session = Depends(get_db)):
     """删除站点和它的全部数据（流量、终端、命名、人员、访问日志、审计事件……）。默认站点不能删，可以停用"""
-    r = db.get(Site, slug)
-    if r is None:
-        raise HTTPException(404, "站点不存在")
-    if slug == DEFAULT_SITE:
-        raise HTTPException(400, "默认站点不能删除，可以改名或停用")
-    if req.confirm != slug:
-        raise HTTPException(400, "确认的站点标识不对")
-    if not any(x.enabled for x in _rows(db) if x.slug != slug):
-        raise HTTPException(400, "至少要保留一个启用的站点")
-    counts = {}
-    for m in SITE_MODELS:
-        res = db.execute(delete(m).where(m.site == slug), execution_options={"all_sites": True})
-        counts[m.__tablename__] = res.rowcount or 0
-    db.execute(delete(UserSite).where(UserSite.site == slug))
-    db.execute(delete(AuditRule).where(AuditRule.site == slug))
-    db.execute(delete(CustomRule).where(CustomRule.site == slug))
-    row = db.get(Setting, integrations.SITE_KEY)
-    if row is not None and row.value == slug:
-        row.value = DEFAULT_SITE
-    db.delete(r)
-    db.commit()
-    registry.load(db)
+    with registry.deleting(slug, db):
+        r = db.get(Site, slug)
+        if r is None:
+            raise HTTPException(404, "站点不存在")
+        if slug == DEFAULT_SITE:
+            raise HTTPException(400, "默认站点不能删除，可以改名或停用")
+        if req.confirm != slug:
+            raise HTTPException(400, "确认的站点标识不对")
+        if not any(x.enabled for x in _rows(db) if x.slug != slug):
+            raise HTTPException(400, "至少要保留一个启用的站点")
+        counts = {}
+        for m in SITE_MODELS:
+            res = db.execute(delete(m).where(m.site == slug), execution_options={"all_sites": True})
+            counts[m.__tablename__] = res.rowcount or 0
+        db.execute(delete(UserSite).where(UserSite.site == slug))
+        db.execute(delete(AuditRule).where(AuditRule.site == slug))
+        db.execute(delete(CustomRule).where(CustomRule.site == slug))
+        row = db.get(Setting, integrations.SITE_KEY)
+        if row is not None and row.value == slug:
+            row.value = DEFAULT_SITE
+        db.delete(r)
+        db.commit()
+        sitectx.forget()
     from app.audit import auditor
     from app.engine import engine
     from app import people
