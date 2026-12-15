@@ -243,7 +243,7 @@ export default {
     shareWhy: '每个部署实例的自学习库都不一样：把各自实测的「远端 IP / 域名 → 应用」匿名投票汇总到社区主站，至少 2 个不同网络的实例都这样认的才进入社区库，大家的识别就更准。上报内容不含本机终端、访问记录与自定义应用，私网地址自动剔除；关闭后不再上报，也不再使用社区库。',
     asn: 'IP 归属库（ASN）', asnOn: '已启用',
     asnWhy: '没有域名的流量按 IP 归属认出公司（腾讯、阿里、苹果、Netflix……）。数据来自 iptoasn.com（公有领域），容器每天自动更新；没有外网时不启用。',
-    asnRows: '共 {n} 条，更新于 {d}。', connected: '已连接', failed: '连接失败', off: '未启用',
+    asnRows: '共 {n} 条，更新于 {d}。', connected: '已连接', checking: '检查中', failed: '连接失败', off: '未启用',
     conns: '当前 {n} 条连接', counted: '已记 {b}', answers: '已读 {n} 条应答',
   },
   check: {

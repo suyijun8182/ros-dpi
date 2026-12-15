@@ -17,9 +17,8 @@ from app.collector.tzsp import parse_dns_response, tzsp_payload
 from app.config import cache_entry_limit, get_settings
 from app import database, hostnames
 from app.database import upsert_add
-from app import dnsmap
 from app.capture import capture
-from app.dnsmap import ConnNames, DnsMap, pick_cname
+from app.dnsmap import ConnNames, DnsMap
 from app.memory import estimate_cache_bytes, measure_job
 from app.models import DEFAULT_SITE, RequestLog
 from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, Host, HostDomainDay, OpLog, Setting, TrafficDay,
@@ -129,7 +128,7 @@ class Engine:
         s = get_settings()
         self.site = site
         self.decoder = FlowDecoder()
-        self.dns = DnsMap()
+        self.dns = DnsMap(matcher=lambda name: self.classifier.match_domain(name))
         self.names = ConnNames()
         self.sni = SniExtractor()
         if _shared["classifier"] is None:
@@ -137,8 +136,6 @@ class Engine:
         self.lock = threading.Lock()
         self._flush_lock = threading.Lock()
         self._retired = False
-        # CNAME 链里挑能认出应用的那一跳（按当时的识别器）
-        dnsmap.cname_matcher = lambda name: self.classifier.match_domain(name)
         allowed = s.collector_allowed.strip()
         self.collector_invalid: list[str] = []
         self.allowed_sources = parse_cidrs(allowed, invalid=self.collector_invalid)
@@ -428,10 +425,9 @@ class Engine:
             return
         self.stats["dns_answers" if source == "sniff" else "dns_mosdns"] += 1
         self.stats["last_dns"] = now
-        self.dns.add(qname, ips, cnames)
+        cname = self.dns.add(qname, ips, cnames)
         if self.is_lan(client):
             # 终端直接查询的应答：按 (终端, IP) 记一份，比全网共用的 IP 表更准
-            cname = pick_cname(cnames)
             with self.lock:
                 for ip, _ttl in ips:
                     self.names.add_pair(client, ip, qname, cname, now)

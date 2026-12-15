@@ -19,7 +19,7 @@ def status():
 
 def queue(items, user: str):
     global _latest
-    items = tuple(items)
+    items = tuple(items)  # (类型, 模式, 原应用, 站点)，保留每条规则的作用范围
     with _lock:
         _latest += 1
         job = _latest

@@ -117,8 +117,7 @@
           <div class="src-grid">
             <section class="src-card">
               <div class="sec">sing-box / Clash API<span class="sp" />
-                <span v-if="sys && sys.singbox.enabled" class="pill" :class="sys.singbox.ok ? 'ok' : 'bad'">{{ sys.singbox.ok ? t('sources.connected') : t('sources.failed') }}</span>
-                <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
+                <span class="pill" :class="sourceColors[sourceStates.singbox]">{{ t('sources.' + sourceStates.singbox) }}</span></div>
               <p class="why" tabindex="0">{{ t('sources.sbWhy') }}</p>
               <label for="sb-url">{{ t('sources.sbUrl') }}</label>
               <input id="sb-url" class="input addr" v-model.trim="src.singbox_url" placeholder="http://192.168.1.2:9090" autocomplete="off" />
@@ -143,8 +142,7 @@
 
             <section class="src-card">
               <div class="sec">AdGuard Home<span class="sp" />
-                <span v-if="sys && sys.adguard && sys.adguard.enabled" class="pill" :class="sys.adguard.ok ? 'ok' : 'bad'">{{ sys.adguard.ok ? t('sources.connected') : t('sources.failed') }}</span>
-                <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
+                <span class="pill" :class="sourceColors[sourceStates.adguard]">{{ t('sources.' + sourceStates.adguard) }}</span></div>
               <p class="why" tabindex="0">{{ t('sources.agWhy') }}</p>
               <label for="ag-url">{{ t('sources.agUrl') }}</label>
               <input id="ag-url" class="input addr" v-model.trim="src.adguard_url" placeholder="http://192.168.9.2:3000" autocomplete="off" />
@@ -165,8 +163,7 @@
 
             <section class="src-card">
               <div class="sec">MosDNS<span class="sp" />
-                <span v-if="sys && sys.mosdns.enabled" class="pill" :class="sys.mosdns.ok ? 'ok' : 'bad'">{{ sys.mosdns.ok ? t('sources.connected') : t('sources.failed') }}</span>
-                <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
+                <span class="pill" :class="sourceColors[sourceStates.mosdns]">{{ t('sources.' + sourceStates.mosdns) }}</span></div>
               <p class="why" tabindex="0">{{ t('sources.mdWhy') }}</p>
               <label for="md-url">{{ t('sources.mdUrl') }}</label>
               <input id="md-url" class="input addr" v-model.trim="src.mosdns_url" placeholder="http://192.168.1.3:9099" autocomplete="off" />
@@ -180,8 +177,7 @@
 
             <section class="src-card">
               <div class="sec">LocalDNS<span class="sp" />
-                <span v-if="sys && sys.localdns && sys.localdns.enabled" class="pill" :class="sys.localdns.ok ? 'ok' : 'bad'">{{ sys.localdns.ok ? t('sources.connected') : t('sources.failed') }}</span>
-                <span v-else class="pill grey">{{ t('sources.off') }}</span></div>
+                <span class="pill" :class="sourceColors[sourceStates.localdns]">{{ t('sources.' + sourceStates.localdns) }}</span></div>
               <p class="why" tabindex="0">{{ t('sources.ldWhy') }}</p>
               <label for="ld-url">{{ t('sources.ldUrl') }}</label>
               <input id="ld-url" class="input addr" v-model.trim="src.localdns_url" placeholder="http://192.168.88.248:9099" autocomplete="off" />
@@ -369,10 +365,27 @@ watch(() => route.hash === '#ros-api' && tab.value === 'status' && !!sys.value, 
   if (visible) document.getElementById('ros-api')?.scrollIntoView({ block: 'start' })
 }, { flush: 'post' })
 const setTab = k => router.replace({ query: k === 'status' ? {} : { tab: k } })
+const testing = ref(false)
+const sourceColors = { off: 'grey', checking: 'grey', connected: 'ok', failed: 'bad' }
+const sourceStates = computed(() => {
+  const states = {}
+  for (const key of ['singbox', 'mosdns', 'adguard', 'localdns']) {
+    const source = sys.value?.[key]
+    states[key] = !source?.enabled ? 'off' : source.error ? 'failed' : source.ok ? 'connected' : 'checking'
+  }
+  return states
+})
+// 测试超时后只刷新状态，不重复触发轮询。
+watch([sourceStates, tab, testing], ([states, current, busy], _, cleanup) => {
+  if (!busy && current === 'sources' && Object.values(states).includes('checking')) {
+    const timer = setTimeout(loadSys, 3000)
+    cleanup(() => clearTimeout(timer))
+  }
+})
 // 有问题的标签页上标一个红点
 const badge = computed(() => ({
   access: !!(sys.value && sys.value.ros_check && sys.value.ros_check.checked && sys.value.ros_check.rules.some(r => r.problems.length)),
-  sources: !!(sys.value && ((sys.value.singbox.enabled && !sys.value.singbox.ok) || (sys.value.mosdns.enabled && !sys.value.mosdns.ok) || (sys.value.adguard && sys.value.adguard.enabled && !sys.value.adguard.ok) || (sys.value.localdns && sys.value.localdns.enabled && !sys.value.localdns.ok))),
+  sources: Object.values(sourceStates.value).includes('failed'),
 }))
 
 async function loadSys() {
@@ -410,7 +423,6 @@ const src = reactive({ singbox_url: '', singbox_secret: '', proxy_ips: '', mosdn
 const deploys = ref(null)
 const srcErr = ref('')
 const srcSaved = ref(false)
-const testing = ref(false)
 function fillSources() {
   const i = s.value.integrations
   Object.assign(src, { singbox_url: i.singbox_url, singbox_secret: '', proxy_ips: i.proxy_ips, mosdns_url: i.mosdns_url, localdns_url: i.localdns_url || '', integrations_site: i.site || 'default',
@@ -444,7 +456,7 @@ async function clearAdguardPassword() {
 async function testSources() {
   testing.value = true
   try {
-    const r = await http.post('/integrations/test', null, { timeout: 60000 })   // 三个数据源逐个探测，可能较慢
+    const r = await http.post('/integrations/test', null, { timeout: 20000 })
     if (sys.value) Object.assign(sys.value, r)
   } catch (e) { srcErr.value = e.message } finally { testing.value = false }
 }

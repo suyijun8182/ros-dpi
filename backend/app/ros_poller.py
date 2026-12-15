@@ -62,7 +62,7 @@ class RosPoller:
         self.interfaces: list[dict] = []
         self.wan_name = ""
         self.wan_rate = (0.0, 0.0)  # (上行 tx, 下行 rx) 字节/秒
-        self._wan_prev: tuple[float, int, int] | None = None
+        self._sample_at = None
         self.leases: dict[str, dict] = {}  # mac -> lease
         self.lease_list: list[dict] = []
         self.if_rate: dict[str, tuple[float, float]] = {}  # 接口 -> (tx, rx) 字节/秒
@@ -190,21 +190,12 @@ class RosPoller:
                 self.last_poll = int(time.time())
 
     def _apply(self, ifaces, arp, leases, addrs, routes, nb6, addrs6):
-        now = time.time()
         self.interfaces = [
             {"name": i.get("name"), "type": i.get("type"), "running": i.get("running") == "true",
              "rx": int(i.get("rx-byte", 0) or 0), "tx": int(i.get("tx-byte", 0) or 0)}
             for i in ifaces
         ]
         self.wan_name = self.wan_override or self.env_wan or _default_route_iface(routes)
-        wan = next((i for i in self.interfaces if i["name"] == self.wan_name), None)
-        if wan:
-            if self._wan_prev and self._wan_prev[0] < now:
-                dt = now - self._wan_prev[0]
-                self.wan_rate = (max(wan["tx"] - self._wan_prev[2], 0) / dt,
-                                 max(wan["rx"] - self._wan_prev[1], 0) / dt)
-            self._wan_prev = (now, wan["rx"], wan["tx"])
-
         ip2mac: dict[str, str] = {}
         for a in arp:
             if a.get("mac-address") and a.get("address"):
@@ -246,10 +237,12 @@ class RosPoller:
     def _apply_status(self, ifaces, addrs, leases, routes, extra):
         """接口速率、WAN 线路、DHCP 地址池（概览页的全网状态、DHCP 分配、健康指数用）"""
         now = time.time()
+        previous, self._if_prev = self._if_prev, {}
+        self.if_rate = {}
         for i in ifaces:
             name = i.get("name")
             rx, tx = int(i.get("rx-byte", 0) or 0), int(i.get("tx-byte", 0) or 0)
-            prev = self._if_prev.get(name)
+            prev = previous.get(name)
             if prev and prev[0] < now:
                 dt = now - prev[0]
                 self.if_rate[name] = (max(tx - prev[2], 0) / dt, max(rx - prev[1], 0) / dt)
@@ -291,18 +284,27 @@ class RosPoller:
         carriers = {p.get("interface") for n, p in pppoe.items()
                     if n in names and n in by_name and p.get("disabled") != "true"}
         names = [n for n in names if n not in carriers or n in routed or n == self.wan_name]
+        old = {w["name"] for w in self.wans}
+        current = set(names) & by_name.keys()
+        if old != current:
+            self._sample_at = None
+            self._sample_prev = {n: v for n, v in self._sample_prev.items() if n in current}
         wans = []
         for n in names:
             i = by_name.get(n, {})
             kind = "pppoe" if n in pppoe or i.get("type") == "pppoe-out" else "dhcp" if n in dhcpc else "static"
             ip = next((a.get("address", "").split("/")[0] for a in addrs if a.get("interface") == n
                        and a.get("disabled") != "true"), "")
-            rate = self.if_rate.get(n, (0.0, 0.0))
+            rate = self.if_rate.get(n, (0.0, 0.0)) if n in old else (0.0, 0.0)
             wans.append({"name": n, "type": kind, "running": i.get("running") == "true", "ip": ip,
                          "since": i.get("last-link-up-time") or "", "comment": i.get("comment") or "",
                          "rate_up": rate[0], "rate_down": rate[1],
                          "dhcp_status": (dhcpc.get(n) or {}).get("status")})
         self.wans = wans
+        # 多 WAN 优先用近期快采样，尚未采到或采样中断时按本轮去重后的线路合计。
+        if (len(current) <= 1 or self._sample_at is None
+                or now - self._sample_at > 2 * max(2, get_settings().ros_rate_seconds)):
+            self.wan_rate = (sum(w["rate_up"] for w in wans), sum(w["rate_down"] for w in wans))
 
         # DHCP 地址池：容量来自 /ip/pool 的地址范围，已用 = 该 DHCP 服务器的租约数
         pool_size = {p.get("name"): _pool_size(p.get("ranges", "")) for p in extra["pools"] or []}
@@ -340,9 +342,11 @@ class RosPoller:
         except Exception:  # noqa: BLE001  采样失败不影响主轮询，下次再试
             return
         with self._lock:
-            if generation != self._generation:
+            current = [w["name"] for w in self.wans] or ([self.wan_name] if self.wan_name else [])
+            if generation != self._generation or names != current:
                 return
             now = time.time()
+            previous, self._sample_prev = self._sample_prev, {}
             up = down = 0.0
             got = False
             for i in ifaces:
@@ -350,7 +354,7 @@ class RosPoller:
                 if n not in names:
                     continue
                 rx, tx = int(i.get("rx-byte", 0) or 0), int(i.get("tx-byte", 0) or 0)
-                prev = self._sample_prev.get(n)
+                prev = previous.get(n)
                 self._sample_prev[n] = (now, rx, tx)
                 if prev and now > prev[0]:
                     dt = now - prev[0]
@@ -358,6 +362,7 @@ class RosPoller:
                     down += max(rx - prev[1], 0) / dt
                     got = True
             if got:
+                self._sample_at = now
                 self.samples.append((int(now), up, down))
                 self.wan_rate = (up, down)
 

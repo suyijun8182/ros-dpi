@@ -52,13 +52,24 @@ def _apply_saved():
     integrations.apply(saved)
 
 
+def _restore_sites():
+    registry.awaiting_db = True
+    try:
+        _apply_saved()
+    except Exception as ex:  # noqa: BLE001
+        print(f"[startup] 加载站点或外部数据源失败：{type(ex).__name__}: {ex}", flush=True)
+        if registry.awaiting_db:
+            return
+    registry.awaiting_db = False
+    _restore_steps((("load_state", registry.load_state),))
+
+
 def _on_db_ready():
 
     """数据库连接成功后同步恢复数据库设置，识别库在后台加载。"""
     ensure_admin()   # 建管理员失败要报出来（安装向导靠这个提示）
     with heavy_job_lock:
-        _restore_steps((("sites", registry.load), ("load_state", registry.load_state),
-                        ("apply_settings", _apply_saved)))
+        _restore_sites()
         # 重连可能由 HTTP 请求触发，加载大库不能占用请求线程。
         Thread(target=_restore_db_state, name="rosdpi-db-startup", daemon=True).start()
     print("[startup] 数据库已连接", flush=True)
@@ -128,7 +139,12 @@ def _share_startup():
     """启动时先用上次缓存的社区库，定时任务负责后续同步。"""
     from app import share
     if not share.is_hub():
-        share.load_cached_library()
+        with database.session() as db:
+            if not share.sharing_on(db):
+                share.apply_settings(db)
+                return
+            base, previous = share.hub_url(db), share._setting(db, "share_client_hub")
+        share.load_cached_library(base, previous)
 
 
 def _auto_update_rules():
@@ -163,6 +179,10 @@ def _reconnect():
     # 有配置但连接断开 / 启动时没连上：后台定期重试，不需要用户重走安装向导
     if not database.is_configured() and database.configured_url():
         database.connect_from_saved(force=True)
+    elif registry.awaiting_db and database.is_configured() and not database._connect_lock.locked():
+        with heavy_job_lock:
+            if registry.awaiting_db:
+                _restore_sites()
 
 
 @asynccontextmanager
@@ -172,12 +192,15 @@ async def lifespan(app: FastAPI):
     own_tracing = profile is not None and not tracemalloc.is_tracing()
     if own_tracing:
         tracemalloc.start(25)
-    ros_poller.apply({})
     database.add_ready_hook(_on_db_ready)
-    if database.configured_url():
+    url = database.configured_url()
+    if url:
+        if not database.is_configured():
+            registry.restore_snapshot(url)
         # 放到后台连接，网页可以立刻打开（MySQL 未就绪时会重试约 1 分钟，之后由 _reconnect 接手）
         asyncio.get_running_loop().run_in_executor(None, lambda: database.connect_from_saved(force=True, retries=20))
     else:
+        ros_poller.apply({})
         print("[startup] 未配置数据库，请在网页安装向导中填写 MySQL 信息", flush=True)
 
     transports = await start_listeners(registry, s.ipfix_port, s.tzsp_port)

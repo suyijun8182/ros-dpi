@@ -28,8 +28,11 @@ export function pickSite(fromQuery) {
   return slug
 }
 
+let generation = 0
 export async function loadSites(http) {
+  const my = ++generation
   const r = await http.get('/sites/mine')
+  if (my !== generation) return siteState
   siteState.multi = !!r.multi && r.sites.length > 1
   siteState.list = r.sites
   siteState.loaded = true
@@ -37,5 +40,6 @@ export async function loadSites(http) {
 }
 
 export function resetSites() {
+  generation++
   Object.assign(siteState, { loaded: false, multi: false, list: [], current: '' })
 }

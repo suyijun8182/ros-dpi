@@ -11,14 +11,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app import oplog, people, stats, timeutil
+from app import database, hostnames, oplog, people, stats, timeutil
 from app import notify
 from app.audit import auditor, report, report_text
 from app.config import get_settings
 from app.database import get_db
 from app.engine import engine
-from app.models import AccessLog, AuditEvent, AuditRule, OpLog, Setting
-from app.scoping import site_of
+from app.models import AccessLog, AuditEvent, AuditRule, Host, HostName, OpLog, Setting
+from app.scoping import set_site, site_of
 from app.security import current_user
 from app.sitectx import SiteCtx, site_ctx
 
@@ -76,6 +76,25 @@ def logs(range: str = Query("today", pattern=RANGES), start: int | None = None, 
     return {"total": total, "page": page, "size": size, "rows": [_row(r, meta) for r in rows]}
 
 
+def _csv_names(db, keys):
+    # 只查本页终端和备注，命名顺序与 host_meta 一致。
+    hosts = {h.key: h for h in db.execute(select(Host.key, Host.mac, Host.ip, Host.alias, Host.hostname)
+                                         .where(Host.key.in_(keys)))}
+    values = {v for h in hosts.values() for v in (h.mac, h.ip) if v}
+    values.update(k.removeprefix("IP:") for k in keys - hosts.keys())
+    aliases = {(n.kind, n.value): n.name for n in db.execute(
+        select(HostName.kind, HostName.value, HostName.name).where(HostName.value.in_(values)))}
+    names = {}
+    for k in keys:
+        h = hosts.get(k)
+        if h:
+            names[k] = hostnames.resolve(aliases, h.mac, h.ip)[0] or h.alias or h.hostname or h.ip or k
+        else:
+            ip = k.removeprefix("IP:")
+            names[k] = hostnames.resolve(aliases, None, ip)[0] or ip or k
+    return names
+
+
 @router.get("/logs.csv")
 def logs_csv(request: Request, range: str = Query("today", pattern=RANGES), start: int | None = None,
              end: int | None = None, host: str | None = None, q: str = "", app: str | None = None,
@@ -83,24 +102,51 @@ def logs_csv(request: Request, range: str = Query("today", pattern=RANGES), star
              user: str = Depends(current_user), db: Session = Depends(get_db)):
     """导出访问日志 CSV（最多 10 万行，UTF-8 带 BOM，Excel 直接打开）"""
     s, e = _bounds(range, start, end)
-    rows = db.scalars(_log_query(s, e, host, q, app, group, person, dept, site=site_of(db)).order_by(AccessLog.ts_start.desc()).limit(100_000)).all()
-    meta = stats.host_meta(db, {r.host for r in rows})
-    oplog.log(db, request, user, "export_logs", {"range": range, "host": host, "q": q, "rows": len(rows)})
+    site = site_of(db)
+    t = AccessLog
+    stmt = _log_query(s, e, host, q, app, group, person, dept, site=site).where(t.site == site)
+    count = db.scalar(select(func.count()).select_from(stmt.with_only_columns(t.id).limit(100_000).subquery()))
+    oplog.log(db, request, user, "export_logs", {"range": range, "host": host, "q": q, "rows": count})
     tz = timeutil.tz()
     buf = io.StringIO()
     buf.write("﻿")
     w = csv.writer(buf)
     w.writerow(["开始", "结束", "终端", "终端 IP", "访问目标", "远端 IP", "端口", "应用", "大类", "连接数", "上行字节", "下行字节", "识别依据"])
+
     def safe(v):
         # 主机名、访问目标来自网络（设备可以随便设）：以 = + - @ 开头的单元格在 Excel 里会被当成公式执行
         return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
-    for r in rows:
-        x = _row(r, meta)
-        w.writerow([safe(v) for v in [datetime.fromtimestamp(r.ts_start, tz).strftime("%Y-%m-%d %H:%M:%S"),
-                    datetime.fromtimestamp(r.ts_end, tz).strftime("%Y-%m-%d %H:%M:%S"), x["host_name"], r.host_ip,
-                    r.dest, r.remote, r.port, x["app"]["name"], x["app"]["group_name"], r.conns, r.up, r.down, r.source]])
+
+    def chunks():
+        yield buf.getvalue()
+        remaining = count
+        last = None
+        while remaining:
+            page = stmt.order_by(t.ts_start.desc(), t.id.desc()).limit(min(400, remaining))
+            if last:
+                ts, rid = last
+                page = page.where(or_(t.ts_start < ts, (t.ts_start == ts) & (t.id < rid)))
+            # 每页独立会话，向慢客户端发送时不占用连接。
+            with database.session() as batch:
+                set_site(batch, site)
+                rows = batch.scalars(page).all()
+                if not rows:
+                    break
+                names = _csv_names(batch, {r.host for r in rows})
+            last = rows[-1].ts_start, rows[-1].id
+            remaining -= len(rows)
+            buf.seek(0)
+            buf.truncate()
+            for r in rows:
+                app = stats.app_meta(r.app)
+                w.writerow([safe(v) for v in [datetime.fromtimestamp(r.ts_start, tz).strftime("%Y-%m-%d %H:%M:%S"),
+                            datetime.fromtimestamp(r.ts_end, tz).strftime("%Y-%m-%d %H:%M:%S"), names[r.host], r.host_ip,
+                            r.dest, r.remote, r.port, app["name"], app["group_name"], r.conns, r.up, r.down, r.source]])
+            del rows, names
+            yield buf.getvalue()
+
     name = f"rosdpi-access-{datetime.now(tz).strftime('%Y%m%d-%H%M')}.csv"
-    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv; charset=utf-8",
+    return StreamingResponse(chunks(), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 

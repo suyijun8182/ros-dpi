@@ -43,7 +43,7 @@
 
     <main class="main">
       <!-- 换站点时整页重新挂载、重新取数 -->
-      <div class="page"><router-view :key="siteState.current" /></div>
+      <div class="page"><router-view :key="[auth.username, siteState.current].join('/')" /></div>
       <footer class="foot">ROS-DPI v{{ version }} · {{ t('app.subtitle') }} ·
         <a href="https://github.com/suyijun8182/ros-dpi" target="_blank" rel="noopener">GitHub</a></footer>
     </main>
@@ -60,7 +60,7 @@ import Logo from './components/Logo.vue'
 import SearchBox from './components/SearchBox.vue'
 import { setLang } from './i18n/index.js'
 import { toggleTheme, ui } from './state.js'
-import { L, loadScene } from './scenario.js'
+import { L, loadScene, sceneScope } from './scenario.js'
 import { siteState } from './site.js'
 import { dashboardTitle } from './branding.js'
 
@@ -105,10 +105,11 @@ function toggleSide() {
 watch(() => route.fullPath, () => (drawer.value = false))
 
 // 登录后、进入管理页面时再读版本和采集状态（App 在登录页也会挂载，那时还没有令牌）
-async function loadInfo() {
+async function loadInfo(scope) {
   try {
     // 三个请求互不依赖，一起发；单个失败不影响其它（/auth/me 的角色要单独兜住，401 会跳登录）
     const [v, me, sys] = await Promise.allSettled([http.get('/health'), http.get('/auth/me'), http.get('/system')])
+    if (scope !== sceneScope.value || !auth.token) return
     if (v.status === 'fulfilled') version.value = v.value.version
     if (me.status === 'fulfilled') {
       auth.role = me.value.role || ''  // 管理员可能改了你的角色
@@ -118,10 +119,15 @@ async function loadInfo() {
       status.value = sys.value.collector.flow_ok ? 'on' : 'warn'
       dashboardTitle.value = sys.value.dashboard_title || ''
     }
-    loadScene()
   } catch (e) { /* 只影响侧边栏底部的小字 */ }
 }
-watch(() => !route.meta.public && !!auth.token && route.name, ok => { if (ok && !version.value) loadInfo() }, { immediate: true })
+watch([() => !!route.name && !route.meta.public && !!auth.token, sceneScope], ([active, scope]) => {
+  version.value = status.value = dashboardTitle.value = ''
+  if (active) {
+    loadScene()
+    loadInfo(scope)
+  }
+}, { immediate: true })
 watch(dashboardTitle, title => { document.title = title || 'ROS-DPI' })
 
 // 站点离线：停用了，或配了 RouterOS 但连不上，或 3 分钟没收到流量

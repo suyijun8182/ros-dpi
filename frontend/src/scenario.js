@@ -1,6 +1,7 @@
 // 使用场景（家庭 / 企业）：全局设置，决定称呼（家庭成员 / 员工、分组 / 部门、学习时间 / 工作时间）和默认的分析指标
-import { reactive } from 'vue'
-import http from './api.js'
+import { reactive, ref, watch } from 'vue'
+import http, { auth } from './api.js'
+import { siteState } from './site.js'
 import { i18n } from './i18n/index.js'
 
 const KEY = 'rosdpi.scene'
@@ -14,13 +15,27 @@ function remember(id) {
 // 先用上次的场景，避免企业场景刷新时菜单先闪出“家庭成员”
 export const scene = reactive({ id: cached(), loaded: false, people: [], departments: [] })
 
+// 在页面重挂载前清空旧名单。同一站点切走再回来，旧请求也不能写回。
+export const sceneScope = ref(0)
+let pending = null
+watch([() => auth.token, () => auth.username, () => siteState.current || siteState.list[0]?.slug], () => {
+  sceneScope.value++
+  pending = null
+  Object.assign(scene, { loaded: false, people: [], departments: [] })
+}, { flush: 'sync' })
+
 export async function loadScene(force = false) {
-  if (scene.loaded && !force) return scene
+  if (!auth.token || (scene.loaded && !force)) return scene
+  if (force || !pending) pending = http.get('/people/meta')
+  const task = pending
   try {
-    const r = await http.get('/people/meta')
+    const r = await task
+    if (pending !== task) return scene
     Object.assign(scene, { id: r.scenario, people: r.people, departments: r.departments, loaded: true })
     remember(r.scenario)
-  } catch (e) { /* 未登录或接口不可用时保持默认 */ }
+  } catch (e) { /* 请求失败时允许下次重试 */ } finally {
+    if (pending === task) pending = null
+  }
   return scene
 }
 

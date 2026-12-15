@@ -243,7 +243,7 @@ export default {
     shareWhy: 'Every deployment learns different IP/domain→app mappings. Anonymous votes are pooled on the community hub; a mapping is published only when instances on at least 2 different networks agree. Reports contain no local devices, no access records, no custom apps; private ranges are stripped. Turning this off stops reporting and stops using the community library.',
     asn: 'IP ownership (ASN)', asnOn: 'On',
     asnWhy: 'Domain-less traffic is attributed to the owning company by IP (Tencent, Alibaba, Apple, Netflix…). Data from iptoasn.com (public domain), refreshed daily; off without internet access.',
-    asnRows: '{n} ranges, updated {d}.', connected: 'Connected', failed: 'Failed', off: 'Off',
+    asnRows: '{n} ranges, updated {d}.', connected: 'Connected', checking: 'Checking', failed: 'Failed', off: 'Off',
     conns: '{n} connections now', counted: '{b} counted', answers: '{n} answers read',
   },
   check: {

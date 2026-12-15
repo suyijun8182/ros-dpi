@@ -215,6 +215,18 @@ def connect(url: str, retries: int = 1, delay: float = 3.0):
         fn()
 
 
+def routing_identity(url):
+    """路由快照只绑定库地址，不保存账号、密码和连接参数。"""
+    import os
+    from sqlalchemy.engine import make_url
+
+    u = make_url(url)
+    name = u.database
+    if u.get_backend_name() == "sqlite" and name:
+        name = os.path.normcase(os.path.abspath(name))
+    return [u.drivername, u.host, u.port, name]
+
+
 def configured_url() -> str | None:
     from app import bootstrap
     from app.config import get_settings
@@ -256,6 +268,9 @@ def connect_from_saved(force: bool = False, retries: int = 1) -> bool:
 def get_db():
     if SessionLocal is None and not connect_from_saved():
         raise HTTPException(503, "数据库尚未配置或暂时不可用；首次使用请在安装向导中填写 MySQL 信息")
+    from app.sites import registry
+    if registry.awaiting_db:
+        raise HTTPException(503, "站点配置尚未加载")
     db = SessionLocal()
     try:
         yield db

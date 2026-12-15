@@ -6,9 +6,12 @@
 """
 import ipaddress
 import json
+import os
 import threading
 import time
 from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from sqlalchemy import delete, select
 
@@ -21,6 +24,30 @@ from app.models import DEFAULT_SITE, Site, UnknownSource
 
 UNKNOWN_DAYS = 7
 MAX_UNKNOWN = 256
+_ROUTE_FIELDS = ("slug", "name", "enabled", "sources", "lan_cidrs", "sort")
+
+
+def _snapshot_path():
+    return Path(os.environ.get("DATA_DIR", "data")) / "site_routes.json"
+
+
+def _save_snapshot(url, rows):
+    tmp = None
+    try:
+        path = _snapshot_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        routes = [{k: row[k] for k in _ROUTE_FIELDS} for row in rows]
+        with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
+            json.dump({"db": database.routing_identity(url), "routes": routes}, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception as ex:  # noqa: BLE001
+        print(f"[sites] 路由快照写入失败：{type(ex).__name__}", flush=True)
+        if tmp:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def norm_ip(text: str) -> str | None:
@@ -49,6 +76,7 @@ def split_sources(text: str | None) -> list[str]:
 
 class SiteRegistry:
     def __init__(self):
+        self.awaiting_db = False
         self.lock = threading.Lock()
         self._reload_lock = threading.RLock()
         self.engines: dict[str, Engine] = {DEFAULT_SITE: default_engine}
@@ -60,6 +88,29 @@ class SiteRegistry:
         self._unknown: dict[tuple[str, str], list[int]] = {}
 
     # ---------- 加载 ----------
+    def restore_snapshot(self, url):
+        """只恢复收包路由。核对站点表前不轮询、不落库。"""
+        self.awaiting_db = True
+        try:
+            data = json.loads(_snapshot_path().read_text(encoding="utf-8"))
+            if data["db"] != database.routing_identity(url):
+                raise ValueError("数据库已更换")
+            rows = data["routes"]
+            seen = set()
+            for r in rows:
+                if (set(r) != set(_ROUTE_FIELDS) or not isinstance(r["slug"], str) or not r["slug"]
+                        or r["slug"] in seen or not isinstance(r["name"], str)
+                        or not isinstance(r["enabled"], bool) or not isinstance(r["sort"], int)
+                        or not isinstance(r["lan_cidrs"], str) or not isinstance(r["sources"], list)
+                        or any(not ip or norm_ip(ip) != ip for ip in r["sources"])):
+                    raise ValueError("站点字段无效")
+                seen.add(r["slug"])
+            if DEFAULT_SITE not in seen:
+                raise ValueError("缺少默认站点")
+            self.apply(rows, snapshot=True)
+        except Exception as ex:  # noqa: BLE001
+            print(f"[sites] 路由快照不可用，沿用默认收包方式：{type(ex).__name__}", flush=True)
+
     def load(self, db=None):
         """从 sites 表重新加载（启动、站点增删改后调用）"""
         if db is None:
@@ -67,9 +118,14 @@ class SiteRegistry:
                 return self.load(s)
         with self._reload_lock:
             rows = db.scalars(select(Site).order_by(Site.sort, Site.created, Site.slug)).all()
-            self.apply([{"slug": r.slug, "name": r.name, "enabled": bool(r.enabled), "sources": split_sources(r.sources),
-                         "lan_cidrs": r.lan_cidrs or "", "sort": r.sort or 0, "wan_interface": r.wan_interface or "",
-                         "ros": ros_values(r)} for r in rows])
+            routes = [{"slug": r.slug, "name": r.name, "enabled": bool(r.enabled), "sources": split_sources(r.sources),
+                       "lan_cidrs": r.lan_cidrs or "", "sort": r.sort or 0, "wan_interface": r.wan_interface or "",
+                       "ros": ros_values(r)} for r in rows]
+            if not routes:
+                raise ValueError("站点表为空")
+            self.apply(routes)
+            self.awaiting_db = False
+            _save_snapshot(db.get_bind().url, routes)
 
     @contextmanager
     def deleting(self, slug, db):
@@ -88,7 +144,7 @@ class SiteRegistry:
                 p.configure("", "", "", False)  # 使还在路上的轮询结果失效
             self.load(db)
 
-    def apply(self, sites: list[dict]):
+    def apply(self, sites: list[dict], *, snapshot=False):
         env_lan = get_settings().lan_cidrs
         removed = []
         added = False
@@ -126,8 +182,8 @@ class SiteRegistry:
             # 停用的站点不轮询；默认站点没在网页保存过时用环境变量 ROS_*
             ros_poller.apply(s["ros"] if s.get("enabled") else {"ros_url": ""}, target=p, env=slug == DEFAULT_SITE)
             if p.wan_override != (s.get("wan_interface") or ""):
-                p.wan_override, p._wan_prev = s.get("wan_interface") or "", None
-        if added and database.is_configured():
+                p.wan_override = s.get("wan_interface") or ""
+        if not snapshot and (added or self.awaiting_db) and database.is_configured():
             # 新站点的 Engine：装上只对它生效的自定义规则
             try:
                 default_engine.reload_rules()
@@ -168,6 +224,8 @@ class SiteRegistry:
 
     # ---------- RouterOS 轮询：每个站点各跑各的，一台连不上（超时 10 秒）不拖住别的站点 ----------
     def _each(self, method: str):
+        if self.awaiting_db:
+            return
         from concurrent.futures import ThreadPoolExecutor
         if not hasattr(self, "_pool"):
             self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ros")
@@ -232,6 +290,8 @@ class SiteRegistry:
 
     # ---------- 定时任务 ----------
     def flush(self, final: bool = False):
+        if self.awaiting_db:
+            return
         for e in self.all():
             try:
                 e.flush(final=final)

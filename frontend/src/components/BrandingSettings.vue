@@ -2,6 +2,7 @@
 import { shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import http from '../api.js'
+import { sceneScope } from '../scenario.js'
 import { dashboardTitle } from '../branding.js'
 
 const props = defineProps({ title: { type: String, default: '' } })
@@ -14,11 +15,13 @@ const saved = shallowRef(false)
 watch(() => props.title, value => { title.value = value }, { immediate: true })
 
 async function save() {
+  const scope = sceneScope.value
   busy.value = true
   error.value = ''
   saved.value = false
   try {
     const settings = await http.put('/settings', { dashboard_title: title.value })
+    if (scope !== sceneScope.value) return
     dashboardTitle.value = settings.dashboard_title
     title.value = settings.dashboard_title
     saved.value = true

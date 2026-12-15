@@ -422,7 +422,7 @@ async function loadTab() {
   err.value = ''
   try {
     if (tab.value === 'events') await loadEv()
-    else if (tab.value === 'rules') await Promise.all([loadRules(), loadScene(true), loadEnabled()])
+    else if (tab.value === 'rules') await Promise.all([loadRules(), loadScene(scene.loaded), loadEnabled()])
     else if (tab.value === 'sharing') await loadSh()
     else if (tab.value === 'report') await loadRep()
     else if (tab.value === 'oplog') await loadOps()

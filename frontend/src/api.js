@@ -12,7 +12,7 @@ function read(k) {
 }
 
 export function setAuth(token, username, role) {
-  if (!token) resetSites()
+  if (!token || username !== auth.username) resetSites()
   auth.token = token || ''
   auth.username = username || ''
   auth.role = role || ''
@@ -40,7 +40,8 @@ http.interceptors.response.use(r => r.data, err => {
   if (err.response?.status === 503 && !err.config.url.startsWith('/setup/')) {
     setupState.configured = false
     router.push({ name: 'setup' })
-  } else if (err.response?.status === 401 && !err.config.url.startsWith('/auth/')) {
+  } else if (err.response?.status === 401 && !err.config.url.startsWith('/auth/') &&
+             err.config.headers.Authorization === `Bearer ${auth.token}`) {
     setAuth('')
     router.push({ name: 'login', query: { next: router.currentRoute.value.fullPath } })
   }

@@ -34,26 +34,25 @@ def _compact(d: OrderedDict) -> OrderedDict:
 
 
 # 只认这个链里能说明应用身份的 CNAME：x.unknown.com → api.vendor.com → e1.akamaiedge.net 时，
-# 最后一跳是 CDN，中间的 api.vendor.com 才认得出是谁。由引擎设置（分类器的 match_domain）
-cname_matcher = None
+# 最后一跳是 CDN，中间的 api.vendor.com 才认得出是谁。
 
 
-def pick_cname(cnames: list[str]) -> str | None:
+def pick_cname(cnames: list[str], matcher=None) -> str | None:
     """CNAME 链里第一个能被识别规则认出的名字；都认不出时用最后一跳（CDN 名字也能归到 CDN 类）"""
     if not cnames:
         return None
-    m = cname_matcher
-    if m is not None:
+    if matcher is not None:
         for c in cnames:
             try:
-                if m(c):
+                if matcher(c):
                     return c
             except Exception:  # noqa: BLE001
                 break
     return cnames[-1]
 
 class DnsMap:
-    def __init__(self, max_entries: int = MAX_ENTRIES):
+    def __init__(self, max_entries: int = MAX_ENTRIES, matcher=None):
+        self.matcher = matcher
         self._d: OrderedDict[str, tuple[str, str | None, int]] = OrderedDict()
         # 写入方有事件循环线程（嗅探）和调度线程（MosDNS / AdGuard），遍历方有 API 线程池和清理任务：
         # 不加锁时遍历中途被插入会抛 “OrderedDict mutated during iteration”
@@ -66,7 +65,7 @@ class DnsMap:
         now = int(now or time.time())
         if not qname or len(qname) > 253:
             return
-        cname = pick_cname(cnames)
+        cname = pick_cname(cnames, self.matcher)
         with self._lock:
             self.answers += 1
             for ip, ttl in ips:
@@ -77,6 +76,7 @@ class DnsMap:
                 self.dirty[ip] = val
             while len(self._d) > self.max_entries:
                 self._d.popitem(last=False)
+        return cname
 
     def lookup(self, ip: str) -> tuple[str, str | None] | None:
         # 过期条目也照常返回（比没有强），由 purge 定期清理

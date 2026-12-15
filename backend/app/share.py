@@ -75,7 +75,44 @@ class ShareError(Exception):
 _sync_lock = threading.Lock()
 _sync = {"ts": 0, "ok": None, "error": "", "community_ips": 0, "community_domains": 0,
          "total": None, "online": None, "offline": None}
-_client = {"votes_ts": 0, "etag": ""}
+_client_lock = threading.Lock()
+_cache_write_lock = threading.Lock()
+_client = {"votes_ts": 0, "etag": "", "hub": None, "generation": 0}
+
+
+def _client_config(base, enabled):
+    from app.classify.local import local
+    with _client_lock:
+        if not enabled or _client["hub"] not in (None, base):
+            local.load_community({}, {})
+            _client.update(etag="", ips=None, domains=None, votes_ts=0, generation=_client["generation"] + 1)
+            _set_sync(ts=0, ok=None, error="", community_ips=0, community_domains=0,
+                      total=None, online=None, offline=None)
+        _client["hub"] = base
+        return _client["generation"]
+
+
+def apply_settings(db):
+    """保存后立即停用旧库，不等下一轮同步。"""
+    enabled = sharing_on(db)
+    if not is_hub() or not enabled:
+        _client_config(hub_url(db), enabled)
+
+
+def _client_etag():
+    from app.classify.local import local
+    # 仅安装时接管的两张表都还在，才能接受 304。
+    if (_client.get("ips") is local.community and _client.get("domains") is local.community_domains
+            and (local.community or local.community_domains)):
+        return _client["etag"]
+    return ""
+
+
+def _install_client(ips, domains, etag):
+    counts = _install_library(ips, domains)
+    _client.update(ips=ips, domains=domains, etag=etag)
+    _set_sync(community_ips=counts[0], community_domains=counts[1])
+    return counts
 
 
 def sync_state() -> dict:
@@ -261,7 +298,7 @@ class _LibraryReader:
             self._refill()
 
 
-def _read_library(chunks):
+def _read_library(chunks, metadata=None):
     reader = _LibraryReader(chunks)
     ips, domains, etag = {}, {}, ""
     reader.expect("{")
@@ -286,6 +323,8 @@ def _read_library(chunks):
                     raise ValueError(f"Invalid community library {field}")
             else:
                 value = reader.value()
+                if field == "hub" and metadata is not None:
+                    metadata["hub"] = value
                 if field == "etag":
                     etag = str(value or "")
             if reader.peek() != ",":
@@ -301,25 +340,34 @@ def _cache_path() -> str:
     return os.path.join(os.environ.get("DATA_DIR", "data"), "share_community.json")
 
 
-def load_cached_library():
+def load_cached_library(base=None, previous=None):
     """启动时先用上次拉到的社区库，不用等第一轮同步；主站暂时不可达时也一直有数据"""
+    base = base or default_hub_url()
+    generation = _client_config(base, True)
+    metadata = {}
     try:
         with open(_cache_path(), encoding="utf-8") as f:
-            ips, domains, etag = _read_library(iter(lambda: f.read(1 << 16), ""))
+            ips, domains, etag = _read_library(iter(lambda: f.read(1 << 16), ""), metadata)
     except (OSError, ValueError):
         return
-    n_ip, n_dom = _install_library(ips, domains)
-    _client["etag"] = etag
-    _set_sync(community_ips=n_ip, community_domains=n_dom)
+    # 旧缓存没有主站指纹，仅在注册记录匹配时沿用。
+    if "hub" in metadata:
+        if metadata["hub"] != hashlib.sha256(base.encode()).hexdigest():
+            return
+    elif previous != base:
+        return
+    with _client_lock:
+        if generation == _client["generation"]:
+            _install_client(ips, domains, etag)
 
 
-def _save_cache(ips: dict, domains: dict, etag: str):
+def _save_cache(ips: dict, domains: dict, etag: str, base: str):
     path = _cache_path()
     tmp = path + ".tmp"
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(tmp, "w", encoding="utf-8") as f:
-            f.write('{"etag":' + json.dumps(etag))
+            f.write('{"hub":' + json.dumps(hashlib.sha256(base.encode()).hexdigest()) + ',"etag":' + json.dumps(etag))
             for field, key, mapping in (("entries", "ip", ips), ("domains", "domain", domains)):
                 f.write(',"' + field + '":[')
                 for i, (value, app) in enumerate(mapping.items()):
@@ -542,7 +590,7 @@ def reset_library_cache():
     """测试用"""
     with _lib_lock:
         _lib.update(dirty=True, ts=0, etag="", json=b"", gzip=b"", data=None)
-    _client.update(votes_ts=0, etag="")
+    _client.update(votes_ts=0, etag="", ips=None, domains=None, hub=None)
 
 
 def stats(db) -> dict:
@@ -608,8 +656,7 @@ def hub_cycle(engine, db) -> dict:
     if on:
         n_ip, n_dom = apply_library(lib["data"])
     else:
-        from app.classify.local import local
-        local.load_community({}, {})
+        _client_config(hub_url(db), False)
         n_ip = n_dom = 0
     st = stats(db)
     _set_sync(ts=int(time.time()), ok=True, error="", community_ips=n_ip, community_domains=n_dom, **st)
@@ -650,6 +697,15 @@ def _register(c: httpx.Client, base: str, db) -> tuple[str, str]:
     r.raise_for_status()
     d = r.json()
     iid, token = str(d["instance"]), str(d["token"])
+    # 注册记录将改指新主站，旧版无指纹的缓存不能再用它判断来源。
+    if _setting(db, "share_client_hub") != base:
+        with _cache_write_lock:
+            try:
+                os.remove(_cache_path())
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                print(f"[share] 旧主站缓存清理失败：{e}", flush=True)
     _put_setting(db, "share_client_instance", iid)
     _put_setting(db, "share_client_token", token)
     _put_setting(db, "share_client_hub", base)
@@ -657,10 +713,11 @@ def _register(c: httpx.Client, base: str, db) -> tuple[str, str]:
     return iid, token
 
 
-def client_cycle(engine, db) -> dict:
+def client_cycle(engine, db) -> dict | None:
     """普通实例一轮同步：注册（首次）→ 心跳（每 6 小时带投票）→ 拉社区库 → 拉部署量"""
     from app import __version__
     base = hub_url(db)
+    generation = _client_config(base, True)
     if not base:
         raise ShareError(400, "没有配置社区主站地址（SHARE_HUB_URL）")
     with _http() as c:
@@ -683,10 +740,13 @@ def client_cycle(engine, db) -> dict:
             iid, token = _register(c, base, db)
             r = send(iid, token)
         r.raise_for_status()
-        if with_votes:
-            _client["votes_ts"] = time.time()
-
-        headers = {"If-None-Match": _client["etag"]} if _client["etag"] else {}
+        with _client_lock:
+            if generation != _client["generation"]:
+                return None
+            if with_votes:
+                _client["votes_ts"] = time.time()
+            etag = _client_etag()
+        headers = {"If-None-Match": etag} if etag else {}
         with c.stream("GET", base + API + "/library", headers=headers) as r:
             if r.status_code == 304:
                 st = sync_state()
@@ -695,13 +755,20 @@ def client_cycle(engine, db) -> dict:
                 r.raise_for_status()
                 ips, domains, _ = _read_library(r.iter_text(chunk_size=1 << 16))
                 etag = r.headers.get("etag", "")
-                n_ip, n_dom = _install_library(ips, domains)
-                _client["etag"] = etag
-                _save_cache(ips, domains, etag)
+                with _client_lock:
+                    if generation != _client["generation"]:
+                        return None
+                    n_ip, n_dom = _install_client(ips, domains, etag)
+                with _cache_write_lock:
+                    if _client.get("ips") is ips:
+                        _save_cache(ips, domains, etag, base)
         r = c.get(base + API + "/stats")
         r.raise_for_status()
         st = {k: int(r.json().get(k) or 0) for k in ("total", "online", "offline")}
-    _set_sync(ts=int(time.time()), ok=True, error="", community_ips=n_ip, community_domains=n_dom, **st)
+    with _client_lock:
+        if generation != _client["generation"]:
+            return None
+        _set_sync(ts=int(time.time()), ok=True, error="", community_ips=n_ip, community_domains=n_dom, **st)
     return {**st, "community_ips": n_ip, "community_domains": n_dom}
 
 
@@ -710,10 +777,7 @@ def cycle(engine, db) -> dict | None:
     if is_hub():
         return hub_cycle(engine, db)
     if not sharing_on(db):
-        from app.classify.local import local
-        local.load_community({}, {})
-        _set_sync(ts=0, ok=None, error="", community_ips=0, community_domains=0,
-                  total=None, online=None, offline=None)
+        _client_config(hub_url(db), False)
         return None
     try:
         return client_cycle(engine, db)

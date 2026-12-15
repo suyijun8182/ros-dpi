@@ -40,9 +40,10 @@ def test_singbox_attributes_proxied_traffic_to_clients(monkeypatch):
     e.set_proxy({"192.168.8.249"}, True)
     monkeypatch.setattr(integrations.httpx, "get", _fake_get({
         "/version": {"version": "sing-box 1.13"},
-        "/connections": [{"connections": [conn("a", "192.168.8.20", "www.youtube.com", 100, 1000)]},
+        "/connections": [{"connections": []}, {"connections": [conn("a", "192.168.8.20", "www.youtube.com", 100, 1000)]},
                          {"connections": [conn("a", "192.168.8.20", "www.youtube.com", 150, 5000)]}],
     }))
+    sb.poll()  # 空基线
     sb.poll()
     sb.poll()
     assert sb.ok and sb.conns == 1 and sb.bytes == 5150
@@ -92,7 +93,8 @@ def test_singbox_rule_names_identify_app_and_route_stats(monkeypatch):
           "chains": ["HKG-DMIT(Reality)", "✈️ Telegram"], "rule": "rule_set=Telegram0 => route(✈️ Telegram)"}
     other = {**conn("o", "192.168.8.21", "api.example-unknown.net", 10, 20),
              "chains": ["US(Hy2)", "♻️ 节点优选", "🌍 漏网之鱼"], "rule": "final"}
-    monkeypatch.setattr(integrations.httpx, "get", _fake_get({"/version": {}, "/connections": {"connections": [tg, other]}}))
+    monkeypatch.setattr(integrations.httpx, "get", _fake_get({"/version": {}, "/connections": [{"connections": []}, {"connections": [tg, other]}]}))
+    sb.poll()  # 空基线
     sb.poll()
     key = "IP:192.168.8.21"
     assert e._buf[(key, "telegram")][:2] == [300, 900]

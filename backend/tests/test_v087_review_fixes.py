@@ -13,7 +13,7 @@ from packets import client_hello, tls_record
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app import compliance, database, dnsmap, integrations, notify, people, security, sitectx, sites
+from app import compliance, database, integrations, notify, people, security, sitectx, sites
 from app.audit import auditor
 from app.collector import tls
 from app.config import get_settings
@@ -23,12 +23,6 @@ from app.models import AuditEvent, Site, TrafficMinute, User, UserSite
 from app.ros_poller import RosPoller
 from app.scoping import SITE_MODELS, set_site
 from app.sites import registry
-
-
-@pytest.fixture(autouse=True)
-def restore_matcher(monkeypatch):
-    # Engine 初始化会替换全局 CNAME 匹配器。
-    monkeypatch.setattr(dnsmap, "cname_matcher", dnsmap.cname_matcher)
 
 
 def auth(name):

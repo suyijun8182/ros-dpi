@@ -11,8 +11,11 @@
 """
 import ipaddress
 import re
+import threading
 import time
-from functools import lru_cache
+from concurrent.futures import Future
+from copy import copy
+from functools import lru_cache, wraps
 from urllib.parse import urlparse
 
 import httpx
@@ -53,7 +56,63 @@ def _err(e: Exception) -> str:
     return f"{type(e).__name__}: {str(e)[:160]}"
 
 
-class SingboxPoller:
+_config_lock = threading.RLock()
+
+
+def _locked(fn):
+    @wraps(fn)
+    def call(*args, **kwargs):
+        with _config_lock:
+            return fn(*args, **kwargs)
+    return call
+
+
+class _Poller:
+    _inflight = None
+    _generation = 0
+
+    def poll(self, *, executor=None):
+        # 定时任务遇忙跳过；测试按钮共用本轮结果，等待不占用轮询线程。
+        with _config_lock:
+            if not self.enabled:
+                return
+            if self._inflight is not None:
+                return self._inflight if executor else None
+            self._inflight = Future()
+            request = copy(self)  # 固定地址和凭据，网络请求不修改游标
+            if isinstance(self, AdguardPoller):
+                self._client = None  # 会话由本轮独占
+            if executor:
+                executor.submit(self._run, request)
+                return self._inflight
+        self._run(request)
+
+    def _run(self, request):
+        try:
+            try:
+                data = request._fetch()
+            except Exception as ex:  # noqa: BLE001
+                if isinstance(request, AdguardPoller):
+                    request._close_client()
+                with _config_lock:
+                    if self._generation == request._generation:
+                        self.ok, self.error, self.last = False, _err(ex), int(time.time())
+                return
+            with _config_lock:
+                if self._generation != request._generation:
+                    if isinstance(request, AdguardPoller):
+                        request._close_client()
+                    return
+                if isinstance(request, AdguardPoller):
+                    self._client = request._client
+                self._consume(data)
+        finally:
+            with _config_lock:
+                self._inflight = None
+                request._inflight.set_result(request._generation == self._generation)
+
+
+class SingboxPoller(_Poller):
     """每隔几秒读一次 /connections，按连接 id 计算新增字节，交给引擎按“终端 + 域名”记账"""
 
     def __init__(self, engine):
@@ -66,7 +125,8 @@ class SingboxPoller:
         self.conns = 0
         self.bytes = 0
         self.version = ""
-        self._prev: dict[str, tuple[int, int]] = {}
+        self._prev: dict[str, tuple[int, int]] | None = None
+        self._counted = set()
 
     @property
     def enabled(self) -> bool:
@@ -86,12 +146,17 @@ class SingboxPoller:
         names += chains[1:]
         return node, group, rule[:120], names
 
+    @_locked
     def configure(self, url: str, secret: str):
         url = (url or "").strip().rstrip("/")
+        secret = secret or ""
         if url != self.url or secret != self.secret:
-            self._prev = {}
+            self._generation += 1
+            self._prev = None
+            self._counted.clear()
+            self.conns = self.bytes = self.last = 0
             self.ok, self.error, self.version = False, "", ""
-        self.url, self.secret = url, secret or ""
+        self.url, self.secret = url, secret
 
     def host_ip(self) -> str | None:
         try:
@@ -107,27 +172,31 @@ class SingboxPoller:
         r.raise_for_status()
         return r.json()
 
-    def poll(self):
-        if not self.enabled:
-            return
-        try:
-            data = self._get("/connections")
-            if not self.version:
-                try:
-                    self.version = (self._get("/version") or {}).get("version", "")
-                except Exception:  # noqa: BLE001
-                    pass
-        except Exception as e:  # noqa: BLE001
-            self.ok, self.error = False, _err(e)
-            self.last = int(time.time())
-            return
+    def _fetch(self):
+        data = self._get("/connections")
+        connections = data["connections"] or []
+        version = self.version
+        if not version:
+            try:
+                version = (self._get("/version") or {}).get("version", "")
+            except Exception:  # noqa: BLE001
+                pass
+        return connections, version
+
+    def _consume(self, data):
+        connections, self.version = data
+        # 两端时钟未必一致，首轮只记基线，宁可少算启动期间的流量。
+        baseline = self._prev is None
+        prev = {} if baseline else self._prev
         now = time.time()
         seen = {}
-        for c in data.get("connections") or []:
+        for c in connections:
             cid = c.get("id")
             up, down = int(c.get("upload") or 0), int(c.get("download") or 0)
             seen[cid] = (up, down)
-            pu, pd = self._prev.get(cid, (0, 0))
+            if baseline:
+                continue
+            pu, pd = prev.get(cid, (0, 0))
             du, dd = max(up - pu, 0), max(down - pd, 0)
             if du or dd:
                 m = c.get("metadata") or {}
@@ -135,9 +204,12 @@ class SingboxPoller:
                     src=m.get("sourceIP") or "", sport=int(m.get("sourcePort") or 0),
                     host=(m.get("host") or m.get("sniffHost") or "").strip().lower().rstrip("."),
                     dst=m.get("destinationIP") or "", dport=int(m.get("destinationPort") or 0),
-                    network=m.get("network") or "tcp", up=du, down=dd, route=self.route_info(c), new=cid not in self._prev,
+                    network=m.get("network") or "tcp", up=du, down=dd, route=self.route_info(c), new=cid not in self._counted,
                     now=now)
+                self._counted.add(cid)  # 首次有增量时计一次连接
                 self.bytes += du + dd
+                prev[cid] = (up, down)
+        self._counted.intersection_update(seen)
         self._prev = seen
         self.conns = len(seen)
         self.ok, self.error, self.last = True, "", int(now)
@@ -148,7 +220,7 @@ class SingboxPoller:
                 "version": self.version, "proxy_ip": self.host_ip()}
 
 
-class MosdnsPoller:
+class MosdnsPoller(_Poller):
     """读 MosDNS 审计日志（最新的在前），把新出现的应答交给引擎：终端 + IP → 域名"""
 
     PAGE = 500
@@ -166,25 +238,22 @@ class MosdnsPoller:
     def enabled(self) -> bool:
         return bool(self.url)
 
+    @_locked
     def configure(self, url: str):
         url = (url or "").strip().rstrip("/")
         if url != self.url:
+            self._generation += 1
             self._mark = None
-            self.ok, self.error = False, ""
+            self.ok, self.error, self.last, self.answers = False, "", 0, 0
         self.url = url
 
-    def poll(self):
-        if not self.enabled:
-            return
-        try:
-            r = httpx.get(f"{self.url}/api/v2/audit/logs", params={"limit": self.PAGE, "page": 1},
-                          timeout=8.0, verify=_poll_ssl_context())
-            r.raise_for_status()
-            logs = (r.json() or {}).get("logs") or []
-        except Exception as e:  # noqa: BLE001
-            self.ok, self.error = False, _err(e)
-            self.last = int(time.time())
-            return
+    def _fetch(self):
+        r = httpx.get(f"{self.url}/api/v2/audit/logs", params={"limit": self.PAGE, "page": 1},
+                      timeout=8.0, verify=_poll_ssl_context())
+        r.raise_for_status()
+        return (r.json() or {}).get("logs") or []
+
+    def _consume(self, logs):
         new = []
         for x in logs:  # 最新的在前，遇到上次处理过的就停
             mark = (x.get("query_time") or "", str(x.get("trace_id") or ""))
@@ -227,6 +296,7 @@ class LocalDnsPoller(MosdnsPoller):
         self._last_ms = 0
         self._seen_at_last: set = set()
 
+    @_locked
     def configure(self, url: str):
         url = (url or "").strip().rstrip("/")
         if url != self.url:
@@ -239,18 +309,13 @@ class LocalDnsPoller(MosdnsPoller):
                 str(x.get("trace_id") or ""), tuple(str(a.get("data") or "") for a in (x.get("answers") or [])
                                                     if isinstance(a, dict)))
 
-    def poll(self):
-        if not self.enabled:
-            return
-        try:
-            r = httpx.get(f"{self.url}/api/v1/querylog/entries", params={"page": 1, "limit": self.PAGE},
-                          timeout=8.0, verify=_poll_ssl_context())
-            r.raise_for_status()
-            logs = (r.json() or {}).get("logs") or []
-        except Exception as e:  # noqa: BLE001
-            self.ok, self.error = False, _err(e)
-            self.last = int(time.time())
-            return
+    def _fetch(self):
+        r = httpx.get(f"{self.url}/api/v1/querylog/entries", params={"page": 1, "limit": self.PAGE},
+                      timeout=8.0, verify=_poll_ssl_context())
+        r.raise_for_status()
+        return (r.json() or {}).get("logs") or []
+
+    def _consume(self, logs):
         new = []
         for x in logs:
             try:
@@ -284,7 +349,7 @@ class LocalDnsPoller(MosdnsPoller):
         self.ok, self.error, self.last = True, "", int(time.time())
 
 
-class AdguardPoller:
+class AdguardPoller(_Poller):
     """读 AdGuard Home 的查询日志（最新的在前），把新出现的应答交给引擎：终端 + IP → 域名。
 
     用于双层 NAT（如爱快下游）：路由器看不到下级客户端的 DNS 查询，但它们的查询都记录在
@@ -311,13 +376,15 @@ class AdguardPoller:
     def enabled(self) -> bool:
         return bool(self.url)
 
+    @_locked
     def configure(self, url: str, username: str, password: str):
         url = (url or "").strip().rstrip("/")
         username, password = (username or "").strip(), password or ""
         if (url, username, password) != (self.url, self.username, self.password):
+            self._generation += 1
             self._mark = None
             self._close_client()
-            self.ok, self.error = False, ""
+            self.ok, self.error, self.last, self.answers = False, "", 0, 0
         self.url, self.username, self.password = url, username, password
 
     def _close_client(self):
@@ -331,11 +398,10 @@ class AdguardPoller:
     def _connect(self):
         """登录拿会话；没配账号密码时跳过登录（AdGuard 只在内网监听时可以免认证）"""
         self._close_client()
-        c = httpx.Client(base_url=self.url, timeout=10.0)
+        self._client = c = httpx.Client(base_url=self.url, timeout=10.0)
         if self.username or self.password:
             r = c.post("/control/login", json={"name": self.username, "password": self.password})
             r.raise_for_status()
-        self._client = c
 
     def _fetch(self) -> list:
         if self._client is None:
@@ -354,15 +420,7 @@ class AdguardPoller:
             return data.get("data") or data.get("entries") or []
         return data or []
 
-    def poll(self):
-        if not self.enabled:
-            return
-        try:
-            entries = self._fetch()
-        except Exception as e:  # noqa: BLE001
-            self._close_client()
-            self.ok, self.error, self.last = False, _err(e), int(time.time())
-            return
+    def _consume(self, entries):
         new = []
         for x in entries:  # 最新的在前，遇到上次处理过的就停
             mark = (str(x.get("time") or ""), str(x.get("domain") or ""), str(x.get("client") or ""))
@@ -444,6 +502,7 @@ singbox, mosdns, adguard, localdns = _make()
 SITE_KEY = "integrations_site"   # 多站点（0.7.0）：外部数据源都接到哪个站点（默认站点）
 
 
+@_locked
 def bind(slug: str | None):
     """外部数据源喂给哪个站点的 Engine。换站点时把旧站点的旁路代理设置清掉"""
     from app.sites import registry
@@ -453,10 +512,22 @@ def bind(slug: str | None):
     if old is not e:
         old.set_proxy(set(), False)
     for p in (singbox, mosdns, adguard, localdns):
+        if p.engine is e:
+            continue
         p.engine = e
+        p._generation += 1
+        p.ok, p.error, p.last = False, "", 0
+        if p is singbox:
+            p._prev = None
+            p._counted.clear()
+            p.bytes = p.conns = 0
+            p.version = ""
+        else:
+            p.answers = 0
     return e
 
 
+@_locked
 def apply(db_values: dict):
     """按网页 / 环境变量的配置更新四个轮询器和引擎里的旁路代理地址"""
     bind(db_values.get(SITE_KEY))

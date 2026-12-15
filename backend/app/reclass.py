@@ -142,14 +142,17 @@ def rule_scope(rule_kind: str, pattern: str, from_app: str | None = None) -> tup
 
 def rules_scope(items):
     groups = defaultdict(list)
-    for kind, pattern, old in items:
+    for item in items:
+        kind, pattern, old, site = (*item, None) if len(item) == 3 else item
         if kind != "port":
-            groups[old].append((kind, pattern))
+            groups[old, site or None].append((kind, pattern))
     scopes = []
-    for old, rules in groups.items():
+    for (old, site), rules in groups.items():
         domains = [p.lower().strip(".") for k, p in rules if k == "domain"]
         nets = [rule_scope(k, p)[1] for k, p in rules if k == "cidr"]
         where = [HostDomainDay.app == old] if old is not None else []
+        if site:
+            where.append(HostDomainDay.site == site)
         pred = None
         if nets:
             # Mixed domain/CIDR batches must match either kind, rather than both.
@@ -180,11 +183,12 @@ def reclassify_rules(engine, db, items):
             time.sleep(2 + attempt * 2)
 
 
-def reclassify_rule(engine, db, rule_kind: str, pattern: str, from_app: str | None = None) -> dict | None:
+def reclassify_rule(engine, db, rule_kind: str, pattern: str, from_app: str | None = None,
+                    site: str | None = None) -> dict | None:
     """新增 / 修改 / 删除一条规则后只重算它涉及的历史行，几秒内完成；端口规则返回 None"""
     if rule_kind == "port":
         return None
-    return reclassify_rules(engine, db, [(rule_kind, pattern, from_app)])
+    return reclassify_rules(engine, db, [(rule_kind, pattern, from_app, site)])
 
 
 def _reclassify_once(engine, db, before: int | None, since: int | None = None, where=(), pred=None,

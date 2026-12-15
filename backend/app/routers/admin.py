@@ -1,6 +1,7 @@
 import ipaddress
 import re
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -136,7 +137,7 @@ def add_rule(req: RuleIn, request: Request, user: str = Depends(current_user), d
     db.add(r)
     oplog.log(db, request, user, "rule_add", req.model_dump())
     engine.reload_rules()
-    return {**_rule_dict(r), "reclass": _queue_rules([(r.kind, r.pattern, None)], user)}
+    return {**_rule_dict(r), "reclass": _queue_rules([(r.kind, r.pattern, None, r.site)], user)}
 
 
 @router.post("/rules/classify")
@@ -162,7 +163,7 @@ def classify_domains(req: ClassifyIn, request: Request, user: str = Depends(curr
     oplog.log(db, request, user, "rule_classify", {**req.model_dump(exclude={"patterns"}), "patterns": pats})
     engine.reload_rules()
     return {"patterns": pats, "app": stats.app_meta(req.app_id),
-            "reclass": _queue_rules([("domain", p, old) for p, old in changed], user)}
+            "reclass": _queue_rules([("domain", p, old, site) for p, old in changed], user)}
 
 
 @router.put("/rules/{rule_id}")
@@ -177,7 +178,7 @@ def edit_rule(rule_id: int, req: RuleApp, request: Request, user: str = Depends(
     r.app_id, r.app_name, r.category, r.share = req.app_id, req.app_name, req.category, share
     oplog.log(db, request, user, "rule_edit", {"id": rule_id, "pattern": r.pattern, "from": old, **req.model_dump()})
     engine.reload_rules()
-    return {**_rule_dict(r), "reclass": _queue_rules([(r.kind, r.pattern, old)] if old != req.app_id else [], user)}
+    return {**_rule_dict(r), "reclass": _queue_rules([(r.kind, r.pattern, old, r.site)] if old != req.app_id else [], user)}
 
 
 @router.delete("/rules/{rule_id}")
@@ -185,13 +186,13 @@ def delete_rule(rule_id: int, request: Request, user: str = Depends(current_user
     r = db.get(CustomRule, rule_id)
     if r is None:
         raise HTTPException(404, "规则不存在")
-    kind, pattern, old = r.kind, r.pattern, r.app_id
+    kind, pattern, old, site = r.kind, r.pattern, r.app_id, r.site
     detail = {"id": rule_id, "kind": kind, "pattern": pattern, "app_id": old}
     db.delete(r)
     oplog.log(db, request, user, "rule_delete", detail)
     engine.reload_rules()
     # 原来按这条规则归过去的历史退回识别库现在的结果（debug26）
-    return {"ok": True, "reclass": _queue_rules([(kind, pattern, old)], user)}
+    return {"ok": True, "reclass": _queue_rules([(kind, pattern, old, site)], user)}
 
 
 @router.get("/rules/unknown-domains")
@@ -200,7 +201,7 @@ def unknown_domains(range: str = Query("week", pattern="^(today|week|month|last7
     """按流量排序的未识别域名，方便一键归类。已忽略的、现在已经认得出的（今天早些时候的行还记着旧分类）不列"""
     from app.reclass import _vague
     pats = [x["pattern"] for x in ruleassist.ignored(db)]
-    cl = engine.classifier
+    cl = site_engine(db).classifier
 
     def skip(d):
         return any(ruleassist.matches(p, d) for p in pats) or not _vague(cl, cl.match_domain(d))
@@ -213,7 +214,7 @@ def suggest_rule(domain: str = Query(min_length=1, max_length=255), db: Session 
     d = domain.strip().lower().strip(".")
     return {**ruleassist.scope(d),
             "candidates": [{"app": stats.app_meta(x["app"]), "source": x["source"]}
-                           for x in ruleassist.suggest(engine.classifier, db, d)]}
+                           for x in ruleassist.suggest(site_engine(db).classifier, db, d)]}
 
 
 class IgnoreIn(BaseModel):
@@ -264,9 +265,9 @@ def rules_reclassify(request: Request, user: str = Depends(current_user), db: Se
 
 
 @router.get("/rules/test")
-def test_rule(domain: str):
+def test_rule(domain: str, db: Session = Depends(get_db)):
     """查看一个域名当前会被识别成什么。"""
-    app = engine.classifier.match_domain(domain.strip().lower())
+    app = site_engine(db).classifier.match_domain(domain.strip().lower())
     return {"domain": domain, "app": stats.app_meta(app) if app else None}
 
 
@@ -496,11 +497,12 @@ def _save_settings(req, request, user, db):
     if share_changed:
         db.commit()
         from app import share
+        share.apply_settings(db)
         share.kick(share.run_once)
     if req.wan_interface is not None:
         _site_row(db).wan_interface = req.wan_interface.strip() or None
     oplog.log(db, request, user, "settings", req.model_dump(exclude_none=True))
-    if req.wan_interface is not None:
+    if req.wan_interface is not None or req.lan_cidrs is not None:
         registry.load(db)  # 提交后再等重载锁，避免与删站等待的落库互锁
     return get_settings_api(db)
 
@@ -647,15 +649,35 @@ def _update_library(request, user, db):
     return _library(db)
 
 
+_TEST_TIMEOUT = 12.0
+_test_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="source-test")
+
+
 @router.post("/integrations/test")
 def integrations_test():
-    """立即读一次 sing-box / MosDNS / AdGuard Home，返回各自状态（用于“测试连接”按钮）"""
-    integrations.singbox.poll()
-    integrations.mosdns.poll()
-    integrations.adguard.poll()
-    integrations.localdns.poll()
-    return {"singbox": integrations.singbox.status(), "mosdns": integrations.mosdns.status(),
-            "adguard": integrations.adguard.status(), "localdns": integrations.localdns.status()}
+    """并行等待当前配置的轮询，超时后仍由后台完成。"""
+    deadline = time.monotonic() + _TEST_TIMEOUT
+    sources = {"singbox": integrations.singbox, "mosdns": integrations.mosdns,
+               "adguard": integrations.adguard, "localdns": integrations.localdns}
+    jobs = {}
+
+    def start(p):
+        job = p.poll(executor=_test_pool)
+        if job is not None:
+            jobs[job] = p
+
+    for p in sources.values():
+        start(p)
+    while jobs:
+        done, _ = wait(jobs, timeout=max(0, deadline - time.monotonic()), return_when=FIRST_COMPLETED)
+        if not done:
+            break
+        for job in done:
+            p = jobs.pop(job)
+            # 旧配置的响应已丢弃，剩余时间内按新配置补测。
+            if not job.result() and not p.last and time.monotonic() < deadline:
+                start(p)
+    return {name: p.status() for name, p in sources.items()}
 
 
 class RosTestIn(BaseModel):

@@ -34,7 +34,8 @@ def status():
     # 有配置但还没连上（例如 MySQL 比本服务晚启动）：顺带尝试重连，刷新页面即可恢复
     if src and not database.is_configured():
         database.connect_from_saved()
-    return {"configured": database.is_configured(), "source": src, "config_present": src is not None}
+    from app.sites import registry
+    return {"configured": database.is_configured() and not registry.awaiting_db, "source": src, "config_present": src is not None}
 
 
 def _guard():

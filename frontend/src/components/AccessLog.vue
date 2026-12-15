@@ -78,10 +78,19 @@ function clock(ts, ref0) {
 }
 
 const who = ref('')
+watch(() => scene.people, people => {
+  if (who.value && !people.some(p => p.id === who.value)) {
+    who.value = ''
+    if (scene.loaded) load(1)
+  }
+})
 const params = () => ({ range: ui.range, host: props.host || undefined, person: props.person || who.value || undefined, q: q.value.trim() || undefined, group: group.value || undefined })
+let seq = 0
 async function load(p = page.value) {
+  const my = ++seq
   page.value = p
-  d.value = await http.get('/audit/logs', { params: { ...params(), page: p, size: 50 } })
+  const result = await http.get('/audit/logs', { params: { ...params(), page: p, size: 50 } })
+  if (my === seq) d.value = result
 }
 async function exportCsv() {
   exporting.value = true

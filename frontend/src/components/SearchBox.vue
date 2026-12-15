@@ -24,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import http, { enc } from '../api.js'
 import { appName, catName, groupName } from '../format.js'
+import { sceneScope } from '../scenario.js'
 import Icon from './Icon.vue'
 
 const props = defineProps({ pages: { type: Array, default: () => [] } })
@@ -40,17 +41,19 @@ let seq = 0
 
 watch(q, v => {
   clearTimeout(timer)
+  const my = ++seq
   active.value = 0
-  if (!v.trim()) { res.value = { hosts: [], apps: [] }; return }
+  res.value = { hosts: [], apps: [] }
+  if (!v.trim()) { loading.value = false; return }
   loading.value = true
   timer = setTimeout(async () => {
-    const my = ++seq
     try {
       const r = await http.get('/search', { params: { q: v.trim() } })
       if (my === seq) res.value = r
     } catch (e) { /* 搜索失败不打扰，显示无结果 */ } finally { if (my === seq) loading.value = false }
   }, 180)
-})
+}, { flush: 'sync' })
+watch(sceneScope, () => { q.value = ''; open.value = false }, { flush: 'sync' })
 
 const groups = computed(() => {
   const s = q.value.trim().toLowerCase()
@@ -76,7 +79,11 @@ function slash(e) {
   if (e.key === '/' && !/input|textarea|select/i.test(document.activeElement?.tagName || '')) { e.preventDefault(); inp.value.focus() }
 }
 onMounted(() => document.addEventListener('keydown', slash))
-onBeforeUnmount(() => document.removeEventListener('keydown', slash))
+onBeforeUnmount(() => {
+  seq++
+  clearTimeout(timer)
+  document.removeEventListener('keydown', slash)
+})
 </script>
 
 <style scoped>
