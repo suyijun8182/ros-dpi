@@ -36,6 +36,7 @@ services:
 
 ## What's new
 
+- **0.8.12** · 图表库 echarts 升级到 6.1，修复提示框 XSS 漏洞，外观不变。Upgrades echarts to 6.1 to fix a tooltip XSS advisory; charts look the same.
 - **0.8.11** · 识别规则分页并把未识别域名放在最前；全部站点用红黄绿标出状态；请求日志导入附格式示例；列表支持键盘操作；调低保留天数前先确认。Tabbed rules page, colour-coded site status, import format example, keyboard-friendly lists, and a confirmation before shortening retention.
 - **0.8.10** · 提高浅色与深色模式的文字对比度；总览文案与数据保留天数显示实际值；弹窗支持 Esc 关闭。Better text contrast in both themes, accurate overview and retention figures, and dialogs that close with Esc.
 - **0.8.9** · 修复一批页面问题：访问日志可按终端和应用名称搜索，加载失败可重试；审计规则显示并可选择生效站点；内网 HTTP 下可正常复制命令和令牌；流向图补上香港、澳门、新加坡。Fixes page issues: access log search by host and app name with retry, audit rule site scope, copying over plain HTTP, and Hong Kong, Macao and Singapore on the flow map.
