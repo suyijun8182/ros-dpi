@@ -11,7 +11,9 @@ from app import database
 from app.config import get_settings
 from app.models import Setting
 
-RETENTION_KEYS = ("minute", "hour", "day", "domain", "log", "event")
+# 各类数据保留天数允许的范围（最少, 最多）：接口校验和页面提示共用
+RETENTION_LIMITS = {"minute": (1, 30), "hour": (1, 400), "day": (30, 3650), "domain": (1, 400), "log": (1, 400), "event": (1, 3650)}
+RETENTION_KEYS = tuple(RETENTION_LIMITS)
 SYSLOG_DEFAULT = {"enabled": False, "host": "", "port": 514, "proto": "udp", "facility": 16, "access": True, "events": True}
 _cfg = {"t": 0, "syslog": dict(SYSLOG_DEFAULT), "retention": {}}
 _lock = threading.Lock()

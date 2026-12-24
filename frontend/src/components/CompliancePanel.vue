@@ -4,7 +4,7 @@
     <div class="grid">
       <div class="panel">
         <div class="panel-h"><h2>{{ t('cp.syslog') }}</h2><span class="sp" />
-          <label class="sw" :title="t('nc.enable')"><input type="checkbox" v-model="c.syslog.enabled" :aria-label="t('cp.syslog')" /><span /></label></div>
+          <label class="sw"><input type="checkbox" v-model="c.syslog.enabled" :aria-label="t('cp.syslog')" /><span /></label></div>
         <div class="panel-b form">
           <div class="faint small">{{ t('cp.syslogHint') }}</div>
           <div class="row">
@@ -29,6 +29,7 @@
           <div class="row"><button class="btn sm" @click="test" :disabled="!c.syslog.enabled || !c.syslog.host" :aria-describedby="c.syslog.enabled ? undefined : 'syslog-test-hint'">{{ t('nc.test') }}</button>
             <span v-if="!c.syslog.enabled" id="syslog-test-hint" class="muted small">{{ t('cp.testDisabled') }}</span>
             <span class="small" :class="msgOk ? 'okc' : 'err'" v-if="msg">{{ msg }}</span><span class="sp" />
+            <span class="err small" v-if="err.syslog" role="alert">{{ err.syslog }}</span>
             <button class="btn sm primary" @click="save('syslog')">{{ saved === 'syslog' ? t('common.saved') : t('common.save') }}</button></div>
         </div>
       </div>
@@ -38,9 +39,10 @@
           <div class="faint small">{{ t('cp.retentionHint') }}</div>
           <div class="ret">
             <label v-for="k in KEYS" :key="k">{{ t('cp.r.' + k) }}
-              <span><input class="input num" type="number" min="1" v-model.number="c.retention[k]" /> {{ t('cp.days') }}</span></label>
+              <span><input :id="'ret-' + k" class="input num" type="number" step="1" :min="lim(k)[0]" :max="lim(k)[1]" v-model.number="c.retention[k]" :aria-invalid="!inRange(k)" :aria-describedby="'ret-h-' + k" /> {{ t('cp.days') }}</span>
+              <small :id="'ret-h-' + k" :class="inRange(k) ? 'faint' : 'err'">{{ t('cp.range', { min: lim(k)[0], max: lim(k)[1] }) }}</small></label>
           </div>
-          <div class="row"><span class="sp" /><button class="btn sm primary" @click="save('retention')">{{ saved === 'retention' ? t('common.saved') : t('common.save') }}</button></div>
+          <div class="row"><span class="err small" v-if="err.retention" role="alert">{{ err.retention }}</span><span class="sp" /><button class="btn sm primary" :disabled="!KEYS.every(inRange)" @click="save('retention')">{{ saved === 'retention' ? t('common.saved') : t('common.save') }}</button></div>
         </div>
       </div>
     </div>
@@ -54,7 +56,6 @@
         </table>
       </div>
     </div>
-    <div class="err" v-if="err">{{ err }}</div>
   </div>
   <div v-else-if="loadErr" class="empty"><span class="err">{{ t('common.loadFail') }}：{{ loadErr }}</span>
     <button class="btn sm" @click="load">{{ t('common.retry') }}</button></div>
@@ -62,15 +63,18 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import http from '../api.js'
 import { bytes } from '../format.js'
 
 const KEYS = ['log', 'event', 'minute', 'hour', 'day', 'domain']
+const emit = defineEmits(['retention'])
 const { t } = useI18n()
+const lim = k => c.value.retention_limits[k]
+const inRange = k => { const v = c.value.retention[k]; return Number.isInteger(v) && v >= lim(k)[0] && v <= lim(k)[1] }
 const c = ref(null)
-const err = ref('')
+const err = reactive({ syslog: '', retention: '' })   // 错误显示在各自的卡片里
 const saved = ref('')
 const msg = ref('')
 const msgOk = ref(false)
@@ -80,12 +84,15 @@ async function load() {
   try { c.value = await http.get('/compliance') } catch (e) { loadErr.value = e.message }
 }
 async function save(k) {
-  err.value = ''
+  err[k] = ''
   try {
-    c.value = await http.put('/compliance', { [k]: c.value[k] })
+    const r = await http.put('/compliance', { [k]: c.value[k] })
+    c.value[k] = r[k]   // 只更新这张卡，另一张卡没保存的内容不动
+    c.value.usage = r.usage
+    if (k === 'retention') emit('retention', r.retention)
     saved.value = k
     setTimeout(() => (saved.value = ''), 1500)
-  } catch (e) { err.value = e.message }
+  } catch (e) { err[k] = e.message }
 }
 async function test() {
   msg.value = ''
@@ -97,7 +104,8 @@ onMounted(load)
 <style scoped>
 .cp { align-items: start; }
 .cp > .grid { grid-template-columns: minmax(0, 1fr); }
-.cp > .err { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.row .err { overflow-wrap: anywhere; }
+.ret small { font-size: 12px; }
 .form { display: grid; gap: 10px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row .sp { flex: 1; }
@@ -105,7 +113,7 @@ onMounted(load)
 .grow { flex: 1 1 160px; min-width: 0; }
 .w { width: 96px; }
 .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); cursor: pointer; }
-.okc { color: var(--ok); }
+.okc { color: var(--ok-ink); }
 .ret { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 16px; }
 .ret label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .ret span { display: flex; gap: 6px; align-items: center; color: var(--ink); }

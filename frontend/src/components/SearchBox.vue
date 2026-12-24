@@ -76,7 +76,7 @@ function close() { setTimeout(() => (open.value = false), 120) }
 
 // 按 / 聚焦搜索框（输入框里打字时不拦截）
 function slash(e) {
-  if (e.key === '/' && !/input|textarea|select/i.test(document.activeElement?.tagName || '')) { e.preventDefault(); inp.value.focus() }
+  if (e.key === '/' && !document.querySelector('[aria-modal="true"]') && !/input|textarea|select/i.test(document.activeElement?.tagName || '')) { e.preventDefault(); inp.value.focus() }
 }
 onMounted(() => document.addEventListener('keydown', slash))
 onBeforeUnmount(() => {

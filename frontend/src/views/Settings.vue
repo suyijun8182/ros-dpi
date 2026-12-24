@@ -251,7 +251,7 @@
 
     <UsersPanel v-if="tab === 'users'" />
     <ApiTokensPanel v-if="tab === 'users'" class="tok-panel" />
-    <CompliancePanel v-if="tab === 'compliance'" />
+    <CompliancePanel v-if="tab === 'compliance'" @retention="r => s && (s.retention = r)" />
 
     <ScenePicker v-if="isAdmin && tab === 'system'" class="scene-pick" />
     <div class="panel" v-if="isAdmin && tab === 'system'" id="update">
@@ -659,7 +659,7 @@ async function copy() {
 .src-card .st { margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-wrap: wrap; gap: 4px 14px;
   font-size: 12px; color: var(--muted); }
 .src-card > .sec + .why + label { margin-top: 0; }
-.st-err { flex-basis: 100%; font-size: 12px; color: var(--alert); background: color-mix(in srgb, var(--alert) 8%, transparent);
+.st-err { flex-basis: 100%; font-size: 12px; color: var(--bad-ink); background: color-mix(in srgb, var(--alert) 8%, transparent);
   border-radius: 6px; padding: 5px 8px; word-break: break-all; }
 .kpis { display: flex; flex-wrap: wrap; gap: 8px; }
 .kpis > div { flex: 1 1 90px; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--sunk); }

@@ -119,7 +119,7 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color:
 .port { width: 110px; flex: none; }
 .small { font-size: 13px; margin: -4px 0 0; }
 .acts { display: flex; gap: 10px; justify-content: flex-end; }
-.ok { color: var(--ok); font-size: 14px; }
+.ok { color: var(--ok-ink); font-size: 14px; }
 
 /* 两步：连接数据库 → 设置管理员，当前步骤用蓝色线标出 */
 .steps { list-style: none; margin: 4px 0 0; padding: 0; display: flex; gap: 6px; counter-reset: s; }

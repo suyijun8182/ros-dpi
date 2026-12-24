@@ -195,10 +195,11 @@ export function flowMapOption(rows, home, centers, active, homeName, narrow = fa
 /** 矩形树图：大类 → 小类，面积 = 流量。items: [{id, name, value, color, children: [...]}] */
 export function treemapOption(items) {
   const sum = items.reduce((a, x) => a + x.value, 0) || 1
-  const ink = css('--ink'), panel = css('--panel')
-  // 文字颜色按方块深浅选：深色块白字，浅色块用正文色
-  const lum = h => { const n = parseInt(String(h).replace('#', '').slice(0, 6), 16); return ((n >> 16 & 255) * 0.299 + (n >> 8 & 255) * 0.587 + (n & 255) * 0.114) / 255 }
-  const fg = c => (/^#[0-9a-f]{6}/i.test(c) && lum(c) < 0.62 ? '#ffffff' : ink)
+  const panel = css('--panel')
+  // 文字颜色按方块深浅选：白字、黑字哪个对比度高用哪个。色块颜色不随主题反转，所以不能用正文色
+  const lin = v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  const lum = h => { const n = parseInt(String(h).slice(1, 7), 16); return 0.2126 * lin((n >> 16 & 255) / 255) + 0.7152 * lin((n >> 8 & 255) / 255) + 0.0722 * lin((n & 255) / 255) }
+  const fg = c => (/^#[0-9a-f]{6}/i.test(c) && 1.05 / (lum(c) + 0.05) >= (lum(c) + 0.05) / 0.055 ? '#ffffff' : '#0b0f14')
   // 大类：外框和标题条用大类本身的颜色（父节点露出来的部分画的是边框色）
   const node = x => ({ ...x, itemStyle: x.children ? { color: x.color, borderColor: x.color } : { color: x.color },
     label: { color: fg(x.color) }, upperLabel: { color: fg(x.color) },
@@ -220,7 +221,7 @@ export function treemapOption(items) {
       upperLabel: { show: true, height: 24 },
       levels: [
         // 第 0 层是虚拟的根节点：不显示标题
-        { itemStyle: { borderWidth: 0, gapWidth: 4 }, upperLabel: { show: false } },
+        { itemStyle: { borderColor: panel, borderWidth: 0, gapWidth: 4 }, upperLabel: { show: false } },
         // 第 1 层：大类（顶部一条标题栏）
         { itemStyle: { borderColor: panel, borderWidth: 3, gapWidth: 2, borderRadius: 6 },
           upperLabel: { show: true, height: 24, fontWeight: 600, fontSize: 13, padding: [0, 8],
@@ -228,7 +229,7 @@ export function treemapOption(items) {
         // 第 2 层：小类
         { itemStyle: { borderColor: panel, borderWidth: 1, gapWidth: 1, borderRadius: 4 }, upperLabel: { show: false },
           label: { show: true, fontSize: 12, lineHeight: 16, padding: [6, 8], overflow: 'truncate',
-            formatter: p => `${p.name}\n{s|${bytes(p.value)}}`, rich: { s: { fontSize: 11, opacity: 0.85 } } } },
+            formatter: p => `${p.name}\n{s|${bytes(p.value)}}`, rich: { s: { fontSize: 11 } } } },
       ],
       data: items.map(node),
     }],

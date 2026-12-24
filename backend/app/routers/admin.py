@@ -8,7 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app import __version__, integrations, oplog, ros_poller, ruleassist, stats, timeutil
+from app import __version__, compliance, integrations, oplog, ros_poller, ruleassist, stats, timeutil
 from app.asn import asndb
 from app.classify import GENERIC_APPS
 from app.config import get_settings
@@ -374,8 +374,7 @@ def get_settings_api(db: Session = Depends(get_db)):
         or (s.wan_interface if slug == DEFAULT_SITE else ""),
         "wan_detected": poller.wan_name,
         "interfaces": [i["name"] for i in poller.interfaces],
-        "retention": {"minute": s.retention_minute_days, "hour": s.retention_hour_days,
-                      "day": s.retention_day_days, "domain": s.retention_domain_days},
+        "retention": compliance.retention(),   # 实际生效的天数（网页设置优先于环境变量）
         "ros": {"url": integrations._no_userinfo(ros["ros_url"]), "user": ros["ros_user"],
                 "has_password": bool(ros["ros_password"]), "verify_tls": ros["ros_verify_tls"], "source": ros["source"]},
         "collector_invalid": eng.collector_invalid, "collector_blocked": eng.collector_blocked,

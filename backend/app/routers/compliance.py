@@ -26,13 +26,18 @@ class SyslogIn(BaseModel):
     events: bool = True
 
 
+def _days(key: str):
+    lo, hi = compliance.RETENTION_LIMITS[key]
+    return Field(None, ge=lo, le=hi)
+
+
 class RetentionIn(BaseModel):
-    minute: int | None = Field(None, ge=1, le=30)
-    hour: int | None = Field(None, ge=1, le=400)
-    day: int | None = Field(None, ge=30, le=3650)
-    domain: int | None = Field(None, ge=1, le=400)
-    log: int | None = Field(None, ge=1, le=400)
-    event: int | None = Field(None, ge=1, le=3650)
+    minute: int | None = _days("minute")
+    hour: int | None = _days("hour")
+    day: int | None = _days("day")
+    domain: int | None = _days("domain")
+    log: int | None = _days("log")
+    event: int | None = _days("event")
 
 
 class ComplianceIn(BaseModel):
@@ -51,7 +56,8 @@ def _save(db, key: str, val: dict):
 
 @router.get("/compliance")
 def get_compliance():
-    return {"syslog": compliance.syslog_config(), "retention": compliance.retention(), "usage": compliance.db_usage()}
+    return {"syslog": compliance.syslog_config(), "retention": compliance.retention(),
+            "retention_limits": compliance.RETENTION_LIMITS, "usage": compliance.db_usage()}
 
 
 @router.put("/compliance")

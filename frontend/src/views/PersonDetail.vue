@@ -195,7 +195,7 @@ watch(() => props.id, loadFree, { immediate: true })
 .devs { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .dev { display: flex; gap: 12px; align-items: center; background: var(--sunk); border-radius: 12px; padding: 10px 12px; min-width: 0; }
 .di { color: var(--faint); flex: none; }
-.di.on { color: var(--ok); }
+.di.on { color: var(--ok-ink); }
 .dm { display: grid; gap: 1px; min-width: 0; flex: 1; }
 .dm > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hl:hover { color: var(--brand-ink); }

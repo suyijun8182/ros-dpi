@@ -148,7 +148,9 @@ const okText = computed(() => {
 
 function pick(id) { appId.value = id; q.value = '' }
 
+let seq = 0
 watch(() => props.open, async open => {
+  const my = ++seq
   ruleSite.value = null
   if (!open) return
   err.value = ''
@@ -166,6 +168,7 @@ watch(() => props.open, async open => {
   share.value = false
   items.value = props.rows.map(r => reactive({ domain: r.domain, bytes: r.bytes, hosts: r.hosts, s: null, scope: 'base' }))
   const res = await Promise.all(items.value.map(it => http.get('/rules/suggest', { params: { domain: it.domain } }).catch(() => null)))
+  if (my !== seq) return   // 等建议时弹窗已关掉或换了域名
   const seen = new Set()
   res.forEach((s, i) => {
     const it = items.value[i]
@@ -211,7 +214,7 @@ async function save() {
 .opt input { margin-top: 4px; }
 .opt b { word-break: break-all; }
 .opt .faint { display: block; font-size: 12.5px; }
-.warn-t { margin: 2px 0 0; color: var(--warn); line-height: 1.5; }
+.warn-t { margin: 2px 0 0; color: var(--warn-ink); line-height: 1.5; }
 .cands { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .cand { display: inline-flex; gap: 6px; align-items: center; height: 30px; padding: 0 11px; border-radius: 15px; border: 1px solid var(--line);
   background: var(--panel); color: var(--ink); font-size: 13px; cursor: pointer; }

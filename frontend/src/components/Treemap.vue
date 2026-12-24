@@ -22,6 +22,7 @@ const props = defineProps({
 const emit = defineEmits(['pick'])
 const { t, locale } = useI18n()
 const data = computed(() => {
+  ui.theme   // 小类颜色是按主题混出来的，切换深浅色要重算
   const gs = props.groups.filter(g => g.total > 0 && (!props.group || g.id === props.group))
   return gs.map(g => ({
     id: g.id, kind: 'group', name: groupName(g), value: g.total, color: groupHex(g.id),

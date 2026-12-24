@@ -28,7 +28,7 @@
     <div v-else-if="!err" class="empty">{{ t('common.loading') }}</div>
     <div class="err pad" v-if="err">{{ err }}</div>
 
-    <Modal :open="!!form" :title="t('tokens.add')" width="520px" @close="closeForm">
+    <Modal :open="!!form" :title="t('tokens.add')" width="520px" :dismissible="!form?.token" @close="closeForm">
       <form v-if="form && !form.token" class="uf" @submit.prevent="create">
         <label for="tk-name">{{ t('tokens.name') }}</label>
         <input id="tk-name" class="input" v-model.trim="form.name" required maxlength="64" :placeholder="t('tokens.namePh')" />

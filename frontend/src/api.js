@@ -45,7 +45,9 @@ http.interceptors.response.use(r => r.data, err => {
     setAuth('')
     router.push({ name: 'login', query: { next: router.currentRoute.value.fullPath } })
   }
-  err.message = err.response?.data?.detail || err.message
+  const d = err.response?.data?.detail
+  // 参数校验失败（422）时 detail 是数组，拼成一句话
+  err.message = (Array.isArray(d) ? d.map(x => `${x.loc?.[x.loc.length - 1] ?? ''}: ${x.msg}`).join('; ') : d) || err.message
   return Promise.reject(err)
 })
 

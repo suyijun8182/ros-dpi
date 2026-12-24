@@ -465,7 +465,7 @@ watch([tab, () => ui.range, repRange], loadTab, { immediate: true })
 .ch .grow { flex: 1; min-width: 220px; }
 .acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .acts .sp { flex: 1; }
-.okc { color: var(--ok); }
+.okc { color: var(--ok-ink); }
 .chk { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; white-space: nowrap; }
 .stats4 { margin-bottom: 4px; }
 .plain { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }

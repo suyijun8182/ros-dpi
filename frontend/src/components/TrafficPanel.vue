@@ -21,7 +21,7 @@
         <div v-if="live"><dt>{{ t('traffic.downRate') }}:</dt><dd class="num down">{{ speed(live.down) }}</dd></div>
       </dl>
       <dl class="stats" v-else>
-        <div><dt>{{ t('traffic.onlineNow') }}:</dt><dd class="num">{{ onlineNow }}</dd></div>
+        <div v-if="onlineNow != null"><dt>{{ t('traffic.onlineNow') }}:</dt><dd class="num">{{ onlineNow }}</dd></div>
         <div><dt>{{ t('traffic.onlinePeak') }}:</dt><dd class="num">{{ onlinePeak }}</dd></div>
       </dl>
       <div class="note faint" v-if="tab === 'live' && rt">{{ rt.source === 'wan' ? t('traffic.fromWan', { name: rt.interface }) : t('traffic.fromFlow') }}</div>
@@ -45,6 +45,7 @@ const props = defineProps({
   points: { type: Array, default: () => [] },   // 历史流量 [{ts, up, down}]
   groups: Object,               // 按应用大类的历史流量 trend_groups
   online: Array,                // 历史在线终端 [{ts, n}]
+  onlineNow: Number,            // 此刻在线终端数（和看哪个时间范围无关）
   gran: { type: String, default: 'hour' },
   realtime: Boolean,            // 显示“实时流量”标签（每 5 秒读 /api/realtime）
   height: { type: String, default: '300px' },
@@ -54,7 +55,6 @@ const tabs = computed(() => [props.realtime && 'live', 'history', props.online &
 const tab = ref(props.realtime ? 'live' : 'history')
 
 const speed = v => (ui.rateUnit === 'byte' ? `${bytes(v)}/s` : rate(v))
-const onlineNow = computed(() => (props.online && props.online.length ? props.online[props.online.length - 1].n : 0))
 const onlinePeak = computed(() => Math.max(0, ...(props.online || []).map(p => p.n)))
 
 // 实时流量：有 RouterOS API 时是 WAN 口秒级采样，否则是每分钟的流量记录
@@ -94,7 +94,8 @@ const opt = computed(() => {
 .stats { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; font-size: 14px; }
 .stats div { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .stats dt { color: var(--muted); white-space: nowrap; }
-.stats dd { margin: 0; color: var(--brand-ink); font-size: 16px; white-space: nowrap; }
+.stats dd { margin: 0; font-size: 16px; white-space: nowrap; }
+.stats dd:not(.up, .down) { color: var(--brand-ink); }
 .note { font-size: 12px; }
 @media (max-width: 640px) { .stats { grid-template-columns: 1fr; } }
 </style>

@@ -8,15 +8,15 @@
   --panel: #ffffff;
   --sunk: #f4f5f9;
   --ink: #1f2933;
-  --muted: #66717d;
-  --faint: #68727e;
+  --muted: #5c6671;
+  --faint: #5e6874;
   --line: #e5e8f0;
   --line-strong: #cdd3de;
 
   --brand: #2b6583;
   --brand-ink: #2b6583;           /* 文字用的品牌色（深色主题提亮） */
   --brand-weak: #e8ebf8;          /* 菜单选中、标签底色：淡紫 */
-  --accent: #129ea2;              /* 关键数字：青绿 */
+  --accent: #0c777b;              /* 关键数字：青绿（文字用，白底和灰底都 ≥ 4.5:1） */
 
   --pair-orange: #e0782c;
   --pair-blue: #2f6fcb;
@@ -27,11 +27,15 @@
   /* 图表线色（维盟）：上行钢蓝、下行青绿；表格里的箭头：上行橙、下行青绿 */
   --line-up: var(--up);      /* 图表与文字同色：上行橙、下行青（debug10） */
   --line-down: var(--down);
-  --up: var(--pair-orange);
-  --down: #1a9aa6;
+  --up: #b3540f;
+  --down: #0f747e;
   --ok: var(--pair-green);
   --warn: #d49a1e;
   --bad: var(--alert);
+  /* 状态色的文字版：小字对比度 ≥ 4.5:1（含同色淡底标签上）；圆点、进度条仍用上面的原色 */
+  --ok-ink: #1f6f3d;
+  --warn-ink: #825a06;
+  --bad-ink: #b5322a;
   --focus: #2b6583;
 
   /* 应用大类配色（dataviz validate_palette.js 校验：白底 CVD 相邻 ΔE ≥ 9.1；三色对比度 < 3:1，故图表一律带图例与数值表） */
@@ -73,7 +77,7 @@
     --sunk: #151b21;
     --ink: #e4e9ee;
     --muted: #97a3ae;
-    --faint: #8693a0;
+    --faint: #8f9ca8;
     --line: #29323b;
     --line-strong: #3a4550;
     --brand: #2b6583;
@@ -85,6 +89,10 @@
     --pair-green: #4cc27a;
     --pair-brown: #b88660;
     --alert: #ef6158;
+    --up: var(--pair-orange);
+    --ok-ink: var(--ok);
+    --warn-ink: var(--warn);
+    --bad-ink: #f47d75;
     --focus: #74b0d1;
     --line-up: var(--up);
     --line-down: var(--down);
@@ -117,7 +125,7 @@
   --sunk: #151b21;
   --ink: #e4e9ee;
   --muted: #97a3ae;
-  --faint: #8693a0;
+  --faint: #8f9ca8;
   --line: #29323b;
   --line-strong: #3a4550;
   --brand: #2b6583;
@@ -129,6 +137,10 @@
   --pair-green: #4cc27a;
   --pair-brown: #b88660;
   --alert: #ef6158;
+  --up: var(--pair-orange);
+  --ok-ink: var(--ok);
+  --warn-ink: var(--warn);
+  --bad-ink: #f47d75;
   --focus: #74b0d1;
   --line-up: var(--up);
   --line-down: var(--down);
@@ -246,7 +258,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn:hover { border-color: var(--brand-ink); color: var(--brand-ink); }
 .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
 .btn.primary:hover { filter: brightness(1.1); color: #fff; }
-.btn.danger:hover { border-color: var(--bad); color: var(--bad); }
+.btn.danger:hover { border-color: var(--bad); color: var(--bad-ink); }
 .btn.ghost { border-color: transparent; background: none; color: var(--muted); }
 .btn.ghost:hover { color: var(--ink); background: var(--sunk); }
 .btn.sm { height: 30px; padding: 0 11px; font-size: 13px; }
@@ -258,6 +270,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border: 1px solid var(--line-strong); border-radius: var(--r-sm);
   background: var(--panel); outline: none;
 }
+select.input[size] { height: auto; padding: 4px; }   /* 列表式下拉：按 size 行数撑开 */
 textarea.input { height: auto; padding: 9px 11px; font-family: var(--cond); font-size: 15px; line-height: 1.6; }
 .input:focus { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent); }
 
@@ -297,13 +310,13 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .chip { width: 4px; height: 14px; border-radius: 2px; display: inline-block; flex: none; }
 /* 小标签（维盟“有线”）：淡底色圆角 */
 .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; background: var(--brand-weak); color: var(--brand-ink); white-space: nowrap; }
-.pill.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
-.pill.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
-.pill.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.pill.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok-ink); }
+.pill.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn-ink); }
+.pill.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad-ink); }
 .pill.grey { background: var(--sunk); color: var(--muted); }
 
 .empty { padding: 36px 18px; text-align: center; color: var(--muted); }
-.err { color: var(--bad); font-size: 14px; }
+.err { color: var(--bad-ink); font-size: 14px; }
 code, pre { font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 13px; }
 pre.code { background: var(--sunk); border-radius: var(--r-sm); padding: 14px 16px; overflow-x: auto; margin: 0; line-height: 1.7; }
 

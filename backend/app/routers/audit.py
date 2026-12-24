@@ -11,10 +11,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app import database, hostnames, oplog, people, stats, timeutil
+from app import compliance, database, hostnames, oplog, people, stats, timeutil
 from app import notify
 from app.audit import auditor, report, report_text
-from app.config import get_settings
 from app.database import get_db
 from app.engine import engine
 from app.models import AccessLog, AuditEvent, AuditRule, Host, HostName, OpLog, Setting
@@ -509,13 +508,13 @@ def op_log(page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=500), db:
 def summary(db: Session = Depends(get_db), ctx: SiteCtx = Depends(site_ctx)):
     """审计页顶部的概况：今日访问记录数、今日审计事件、启用的规则数、通知通道数、保留天数"""
     s, e = timeutil.range_bounds("today")
-    st = get_settings()
+    keep = compliance.retention()
     return {
         "logs_today": db.scalar(select(func.count()).select_from(AccessLog).where(AccessLog.ts_start >= s)) or 0,
         "events_today": db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.ts >= s)) or 0,
         "rules": db.scalar(select(func.count()).select_from(AuditRule).where(
             AuditRule.enabled == 1, or_(AuditRule.site.is_(None), AuditRule.site == "", AuditRule.site == ctx.slug))) or 0,
         "channels": len(notify.enabled_types()),
-        "retention_log_days": st.retention_log_days, "retention_event_days": st.retention_event_days,
+        "retention_log_days": keep["log"], "retention_event_days": keep["event"],
         "open_visits": len(ctx.engine.visits),
     }

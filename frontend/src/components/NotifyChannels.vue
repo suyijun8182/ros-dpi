@@ -383,7 +383,7 @@ onMounted(load)
 .w { width: 120px; }
 .dash { border: 1px dashed var(--line-strong); border-radius: 8px; padding: 10px; text-align: center; }
 .res { margin-top: 2px; overflow-wrap: anywhere; }
-.okc { color: var(--ok); }
+.okc { color: var(--ok-ink); }
 .code { font-family: var(--mono, monospace); font-size: 12px; }
 .seg.wide { display: flex; width: 100%; }
 .seg.wide button { flex: 1; white-space: normal; line-height: 1.3; }

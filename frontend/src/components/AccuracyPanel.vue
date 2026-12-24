@@ -127,7 +127,7 @@ onUnmounted(() => clearTimeout(timer))
 .k-vague { background: var(--line-strong); }
 .k-wrong { background: var(--bad); }
 .ac-tag { display: inline-block; margin: 0 6px 2px 0; padding: 0 6px; border-radius: 9px; background: var(--line); white-space: nowrap; }
-.ac-tag.c-hit { color: var(--ok); }
-.ac-tag.c-wrong { color: var(--bad); }
+.ac-tag.c-hit { color: var(--ok-ink); }
+.ac-tag.c-wrong { color: var(--bad-ink); }
 .nowrap { white-space: nowrap; }
 </style>

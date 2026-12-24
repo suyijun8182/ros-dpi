@@ -112,7 +112,7 @@
           <div class="tile">
             <div class="t-h"><Icon name="apps" /><b>{{ t('overview.identified') }}</b></div>
             <div class="t-v num accent">{{ pct(d.identified_ratio, 0) }}</div>
-            <div class="t-s"><span class="faint">{{ t('overview.appsN', { n: d.apps_count, lib: (d.apps_library || 0).toLocaleString() }) }}</span></div>
+            <div class="t-s"><span class="faint">{{ t('overview.appsN', { range: t('range.' + ui.range), n: d.apps_count, lib: (d.apps_library || 0).toLocaleString() }) }}</span></div>
           </div>
         </div>
       </div>
@@ -125,7 +125,7 @@
             @pick="p => $router.push({ path: '/apps', query: p.cat ? { cat: p.cat } : { group: p.group } })" /></div>
         </div>
         <TrafficPanel realtime :total="d.range_total" :live="{ up: liveUp, down: liveDown }" :points="d.trend"
-                      :groups="d.trend_groups" :online="d.online_trend" :gran="gran" height="292px" />
+                      :groups="d.trend_groups" :online="d.online_trend" :online-now="d.online" :gran="gran" height="292px" />
       </div>
 
       <div class="grid g2 mt">
@@ -236,8 +236,8 @@ const hostItems = computed(() => d.value.top_hosts.map(h => ({
 .lv { text-align: center; font-weight: 600; margin-top: -18px; }
 .lv.excellent { color: var(--accent); }
 .lv.good { color: var(--pair-blue); }
-.lv.fair { color: var(--warn); }
-.lv.poor { color: var(--bad); }
+.lv.fair { color: var(--warn-ink); }
+.lv.poor { color: var(--bad-ink); }
 .lv span { color: var(--muted); font-weight: 400; font-size: 13px; }
 .big b { font-size: 46px; font-weight: 600; line-height: 1; }
 .big span { font-size: 22px; }
@@ -280,6 +280,6 @@ const hostItems = computed(() => d.value.top_hosts.map(h => ({
 .hl .dot { margin-top: 7px; }
 .hl-b { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .hl-t { display: flex; gap: 10px; align-items: baseline; }
-.ded { color: var(--bad); font-weight: 600; }
+.ded { color: var(--bad-ink); font-weight: 600; }
 .fix { color: var(--brand-ink); }
 </style>

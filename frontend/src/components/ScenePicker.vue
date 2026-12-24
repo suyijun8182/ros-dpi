@@ -53,6 +53,6 @@ async function pick(k) {
 .scn-c div { display: grid; gap: 4px; }
 .scn-c.on { border-color: var(--brand-ink); background: var(--brand-weak); }
 .words { color: var(--muted); }
-.okc { color: var(--ok); margin-top: 10px; }
+.okc { color: var(--ok-ink); margin-top: 10px; }
 .err { margin-top: 10px; }
 </style>
