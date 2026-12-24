@@ -36,6 +36,7 @@ services:
 
 ## What's new
 
+- **0.8.14** · 页面大幅提速：再次打开的页面立即显示并在后台更新，修复单台终端日志查询用错索引；首次启动会重建日志索引，数据多时需几分钟。Much faster pages: revisited pages show instantly and refresh in the background, and per-host log queries use the right index; the first start rebuilds a log index and may take a few minutes.
 - **0.8.13** · Linux 一键安装版可开启自动更新（默认关闭），新版本反复启动失败时自动退回旧版本；Docker 部署不受影响。Optional automatic updates for the Linux one-line install (off by default), with automatic rollback if a new version keeps failing to start; Docker deployments are unaffected.
 - **0.8.12** · 图表库 echarts 升级到 6.1，修复提示框 XSS 漏洞，外观不变。Upgrades echarts to 6.1 to fix a tooltip XSS advisory; charts look the same.
 - **0.8.11** · 识别规则分页并把未识别域名放在最前；全部站点用红黄绿标出状态；请求日志导入附格式示例；列表支持键盘操作；调低保留天数前先确认。Tabbed rules page, colour-coded site status, import format example, keyboard-friendly lists, and a confirmation before shortening retention.
