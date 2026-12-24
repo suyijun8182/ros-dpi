@@ -36,6 +36,7 @@ services:
 
 ## What's new
 
+- **0.8.9** · 修复一批页面问题：访问日志可按终端和应用名称搜索，加载失败可重试；审计规则显示并可选择生效站点；内网 HTTP 下可正常复制命令和令牌；流向图补上香港、澳门、新加坡。Fixes page issues: access log search by host and app name with retry, audit rule site scope, copying over plain HTTP, and Hong Kong, Macao and Singapore on the flow map.
 - **0.8.8** · 从根本降低内存：社区库、自学习库、ASN 和域名索引改为紧凑结构，投票与社区库流式处理，识别结果不变；同等规模模拟下进程内存约 288 → 168 MB。Much lower memory: compact indexes and streamed community sync with identical classification results (about 288 → 168 MB in a simulated workload).
 - **0.8.7** · 修复多站点流量误记、规则串站、sing-box 重启后重复计量和多 WAN 合计速率；访问日志改为分批导出，过期数据按站点分批清理，降低内存和磁盘开销；普通用户始终按站点授权访问。**升级前请备份数据库。** Fixes multi-site misattribution, cross-site rules, duplicate sing-box accounting after restart and multi-WAN rates; streams access log exports, purges expired data per site, and always enforces site grants for regular users. **Back up the database before upgrading.**
 - **0.8.6** · 启动时每个识别库只载入一次，重任务依序执行，ASN 索引改为紧凑结构（本机载入耗时约 22 → 6 秒、内存增量约 72 → 24 MiB），启动期间网页仍可访问；`[job]` 日志只记录耗时或内存变化较大的任务。Startup loads each library once, heavy jobs run one at a time, compact ASN index, quieter job logs.
