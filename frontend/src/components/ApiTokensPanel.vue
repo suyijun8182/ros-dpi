@@ -39,6 +39,7 @@
       <div v-else-if="form" class="uf">
         <p class="small">{{ t('tokens.once') }}</p>
         <div class="tok num">{{ form.token }}</div>
+        <div class="err small" v-if="formErr" role="alert">{{ formErr }}</div>
         <div class="faint small">{{ t('tokens.usage') }}</div>
         <pre class="num small">Authorization: Bearer {{ form.token.slice(0, 10) }}…
 GET {{ origin }}/api/ha/summary</pre>
@@ -61,6 +62,7 @@ GET {{ origin }}/api/ha/summary</pre>
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import http from '../api.js'
+import { copyText } from '../clipboard.js'
 import { ago, datetime } from '../format.js'
 import Modal from './Modal.vue'
 
@@ -87,7 +89,8 @@ async function create() {
   } catch (e) { formErr.value = e.message }
 }
 async function copy() {
-  try { await navigator.clipboard.writeText(form.value.token); copied.value = true } catch (e) { formErr.value = e.message }
+  copied.value = await copyText(form.value.token)
+  formErr.value = copied.value ? '' : t('common.copyFail')
 }
 async function del() {
   try { await http.delete(`/auth/tokens/${ask.value.id}`); ask.value = null; await load() } catch (e) { err.value = e.message; ask.value = null }

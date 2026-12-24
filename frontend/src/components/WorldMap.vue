@@ -36,6 +36,12 @@ const FIX = { US: [-98, 39], RU: [96, 61], CN: [104, 34.5], FR: [2.4, 46.6], NO:
   NL: [5.5, 52.2], DK: [9.4, 56], NZ: [173, -41.5], JP: [138.5, 36.5], ID: [117, -2], MY: [102, 4], CL: [-71, -33], AU: [134, -25],
   IT: [12.5, 42.8], GR: [22, 39.3], PH: [122, 12], SE: [16, 62.5], FI: [26, 63.5], IN: [79, 22], VN: [106, 16], KR: [127.8, 36.3] }
 
+// 地图文件里没有轮廓的小地区，只补中心点；香港、新加坡的服务器很常见，漏掉会让流向图对不上右侧排行
+const SMALL = { HK: [114.17, 22.32], MO: [113.55, 22.17], SG: [103.82, 1.35], BH: [50.55, 26.07], MT: [14.4, 35.9], MU: [57.55, -20.3],
+  MC: [7.42, 43.74], LI: [9.55, 47.16], AD: [1.52, 42.51], SM: [12.46, 43.94], MV: [73.5, 4.2], SC: [55.45, -4.68], IM: [-4.55, 54.24],
+  JE: [-2.13, 49.21], GG: [-2.58, 49.45], GI: [-5.35, 36.14], BM: [-64.75, 32.3], KY: [-81.25, 19.31], VG: [-64.62, 18.43],
+  BB: [-59.55, 13.18], CW: [-68.98, 12.17], GU: [144.79, 13.44], RE: [55.54, -21.12] }
+
 function centroid(ring) {
   let a = 0, x = 0, y = 0
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -47,7 +53,7 @@ function centroid(ring) {
   return a ? [x / (3 * a), y / (3 * a)] : ring[0]
 }
 const centers = computed(() => {
-  const out = {}
+  const out = { ...SMALL }
   for (const f of (geo.value && geo.value.features) || []) {
     const g = f.geometry
     const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates

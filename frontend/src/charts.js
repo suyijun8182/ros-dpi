@@ -137,6 +137,7 @@ export function flowMapOption(rows, home, centers, active, homeName, narrow = fa
   const k = b => Math.sqrt(b / max)
   const tip = r => `<b>${r.name}</b><div style="margin-top:4px"><b>${bytes(r.bytes)}</b> <span style="color:${muted}">${pct(r.bytes / sum)}</span></div>`
   const point = (r, i) => ({ name: r.name, cc: r.cc, bytes: r.bytes, value: [...centers[r.cc], r.bytes], rank: i,
+    ...(r.cc === 'MO' && { label: { position: 'bottom' } }),   // 紧挨香港，名字放下面免得叠在一起
     symbolSize: 7 + 20 * k(r.bytes), itemStyle: active === r.cc ? { color: warn, borderColor: ink, borderWidth: 1.5 } : undefined })
   return {
     textStyle: { fontFamily: FONT },

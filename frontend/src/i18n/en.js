@@ -46,6 +46,7 @@ export default {
   nav: { overview: 'Overview', people: 'People', hosts: 'Hosts', apps: 'Applications', flow: 'Flows', audit: 'Audit', rules: 'Rules', settings: 'Settings', logout: 'Sign out' },
   range: { today: 'Today', yesterday: 'Yesterday', week: 'This week', month: 'This month', last7: 'Last 7 days', last30: 'Last 30 days' },
   common: {
+    copyFail: 'The browser blocked copying. Select the text below and copy it manually.',
     up: 'Upload', down: 'Download', total: 'Total', flows: 'Flows', rate: 'Live rate', hosts: 'Hosts', apps: 'Apps',
     loading: 'Loading…', empty: 'No data', save: 'Save', saved: 'Saved', cancel: 'Cancel', delete: 'Delete',
     edit: 'Edit', add: 'Add', search: 'Search', refresh: 'Refresh', back: 'Back', online: 'Online', offline: 'Offline',
@@ -135,6 +136,7 @@ export default {
     destSearch: 'Search a domain or IP, press Enter', dest: 'Destination', mainApp: 'Main app', subdomains: '{n} subdomains',
   },
   rules: {
+    appIdTaken: 'This ID already belongs to "{app}". Use another ID or switch to an existing app.',
     appliesTo: 'Applies to {scope}',
     siteScope: 'Rule scope', anyScope: 'All scopes', globalScope: 'Global rules',
     searchPattern: 'Search domain, IP range or port', searchTarget: 'Search app name or ID',
@@ -271,6 +273,7 @@ export default {
     tab: { logs: 'Access log', notify: 'Notifications', sharing: 'Shared access', events: 'Events', rules: 'Audit rules', report: 'Reports', oplog: 'Operation log' },
     htab: { overview: 'Overview', log: 'Access log', timeline: 'Timeline' },
     log: {
+      exportFail: 'Export failed',
       info: 'One row is one visit: the same host using the same app to reach the same destination, with gaps of 5 minutes or less. Visits longer than an hour are split by hour. Kept for {days} days; export to CSV.',
       search: 'Search host, domain, IP or app, then Enter', allGroups: 'All groups', count: '{n} rows', time: 'Time',
       empty: 'No visits in this period. The access log starts with v0.4.0; a visit is written once it has had no traffic for 5 minutes.',
@@ -279,6 +282,8 @@ export default {
     ev: { info: 'An event is recorded when a visit matches an audit rule; rules with push enabled also notify your channels. At most once per hour per rule and host, or once per day for rules with a traffic threshold.',
       list: 'Events', st0: 'Not sent', st1: 'Sent', st2: 'Queued (quiet hours)', manage: 'Manage rules', rule: 'Rule', hit: 'Matched', notified: 'Push', yes: 'Sent', no: 'Not sent', empty: 'No audit events in this period.' },
     rule: {
+      allSites: 'All sites', thisSite: 'This site only ({site})',
+      siteByHosts: 'Rules limited to hosts, people or groups apply to the current site only', delConfirm: 'Delete rule "{name}"?',
       info: 'Match by app group, category, app, domain, traffic or new device, limited to days, hours and hosts. Checked every minute.',
       templates: 'Templates', list: 'Rules', add: 'New rule', edit: 'Edit rule', cond: 'Condition', when: 'Active', scope: 'Hosts',
       state: 'Status', nHosts: '{n} hosts', allHosts: 'All hosts', on: 'On', off: 'Off', push: 'Push', empty: 'No audit rules yet. Start from a template above.',
@@ -321,6 +326,7 @@ export default {
   },
   diag: {
     acc: {
+      delConfirm: 'Delete this accuracy check ({host} · {app})? The result is removed permanently.',
       title: 'Accuracy check',
       overall: '{n} finished: {p} exact, {c} incl. same category',
       intro: 'Check accuracy against a known answer: pick a device and an app, press Start, use only that app on the device for a few minutes, then press Stop. Or check the last few minutes directly. Phones always have some background traffic (push, updates), so 100% is not expected; look at what the "wrong" share was classified as.',
@@ -332,6 +338,7 @@ export default {
       kind: { hit: 'Exact', same_cat: 'Same category', vague: 'Generic', wrong: 'Wrong' },
     },
     cap: {
+      delConfirm: 'Delete capture {name}? The files are removed permanently.',
       title: 'Packet sampling', beta: 'Beta',
       intro: 'Save the mirrored packets as a pcap together with how ROS-DPI classified each connection, then compare offline with nDPI or similar tools to see which unidentified traffic can be recognised from packet contents. Sampling does not change any statistics.',
       rosTitle: 'Add temporary sniff rules on RouterOS first (mirrors only the first ~4 KB of each connection)',

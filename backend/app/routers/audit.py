@@ -30,7 +30,14 @@ RANGES = "^(today|yesterday|week|month|last7|last30)$"
 
 # ---------------- 访问日志 ----------------
 
-def _log_query(start, end, host, q, app, group, person=None, dept=None, site=None):
+def _search_hosts(db, s: str) -> list[str]:
+    """名称里含有 s 的终端（当前站点），名称的取法与 host_meta 一致"""
+    names = hostnames.load(db)
+    return [h.key for h in db.execute(select(Host.key, Host.mac, Host.ip, Host.alias, Host.hostname))
+            if any(s in v.lower() for v in (hostnames.resolve(names, h.mac, h.ip)[0] or h.alias, h.hostname) if v)]
+
+
+def _log_query(db, start, end, host, q, app, group, person=None, dept=None, site=None):
     t = AccessLog
     from app.engine import VISIT_MAX_SPAN
     stmt = select(t).where(t.ts_start < end, t.ts_start >= start - VISIT_MAX_SPAN, t.ts_end >= start)
@@ -44,8 +51,11 @@ def _log_query(start, end, host, q, app, group, person=None, dept=None, site=Non
                if engine.classifier.category_info(a.category)["group"] == group]
         stmt = stmt.where(t.app.in_(ids or ["-"]))
     if q:
-        like = f"%{q.strip().lower()}%"
-        stmt = stmt.where(or_(t.dest.like(like), t.remote.like(like), t.host_ip.like(like)))
+        s = q.strip().lower()
+        like = f"%{s}%"
+        apps = [a.id for a in engine.classifier.apps.values() if any(s in v.lower() for v in (a.id, a.name, a.name_en) if v)]
+        stmt = stmt.where(or_(t.dest.like(like), t.remote.like(like), t.host_ip.like(like),
+                              t.host.in_(_search_hosts(db, s)), t.app.in_(apps)))
     return stmt
 
 
@@ -69,7 +79,7 @@ def logs(range: str = Query("today", pattern=RANGES), start: int | None = None, 
          page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=500), db: Session = Depends(get_db)):
     """访问日志（按开始时间倒序，分页）"""
     s, e = _bounds(range, start, end)
-    stmt = _log_query(s, e, host, q, app, group, person, dept, site=site_of(db))
+    stmt = _log_query(db, s, e, host, q, app, group, person, dept, site=site_of(db))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(AccessLog.ts_start.desc()).offset((page - 1) * size).limit(size)).all()
     meta = stats.host_meta(db, {r.host for r in rows})
@@ -104,7 +114,7 @@ def logs_csv(request: Request, range: str = Query("today", pattern=RANGES), star
     s, e = _bounds(range, start, end)
     site = site_of(db)
     t = AccessLog
-    stmt = _log_query(s, e, host, q, app, group, person, dept, site=site).where(t.site == site)
+    stmt = _log_query(db, s, e, host, q, app, group, person, dept, site=site).where(t.site == site)
     count = db.scalar(select(func.count()).select_from(stmt.with_only_columns(t.id).limit(100_000).subquery()))
     oplog.log(db, request, user, "export_logs", {"range": range, "host": host, "q": q, "rows": count})
     tz = timeutil.tz()

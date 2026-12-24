@@ -59,7 +59,7 @@ class RuleIn(RuleApp):
 
 class ClassifyIn(RuleApp):
     """未识别域名 Top 的「归类」（debug26）：一次可以把多个域名归到同一个应用"""
-    patterns: list[str] = Field(min_length=1, max_length=50)
+    patterns: list[str] = Field(min_length=1, max_length=100)
     site: str | None = Field(None, max_length=32)
 
 
@@ -218,7 +218,7 @@ def suggest_rule(domain: str = Query(min_length=1, max_length=255), db: Session 
 
 
 class IgnoreIn(BaseModel):
-    patterns: list[str] = Field(min_length=1, max_length=50)
+    patterns: list[str] = Field(min_length=1, max_length=100)
 
 
 @router.get("/rules/ignored")

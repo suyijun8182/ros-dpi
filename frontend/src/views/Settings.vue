@@ -89,6 +89,7 @@
             <ul class="iss">
               <li v-for="c in sys.ros_check.issues.filter(c => c !== 'rule_problem')" :key="c">{{ t('check.issue.' + c) }}</li>
             </ul>
+            <div class="err small" v-if="fixCopyFail" role="alert">{{ t('common.copyFail') }}</div>
             <pre class="code" v-if="fixes.length">{{ fixes.join('\n') }}</pre>
           </div>
         </template>
@@ -314,6 +315,7 @@
       <div class="panel-b">
         <p class="muted guide">{{ t('settings.guideIntro', { ip: '<HOST_IP>' }) }}</p>
         <div class="ipin"><span class="muted small">HOST_IP</span><input class="input num" v-model="hostIp" /></div>
+        <div class="err small" v-if="copyFail" role="alert">{{ t('common.copyFail') }}</div>
         <pre class="code">{{ guide }}</pre>
         <p class="small"><router-link class="link" to="/settings#ros-api">{{ t('settings.rosGuideNext') }}</router-link></p>
         <p class="faint small">{{ t('settings.guideNote') }}</p>
@@ -327,6 +329,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import http, { auth, isAdmin, setAuth } from '../api.js'
+import { copyText } from '../clipboard.js'
 import RouterOsCard from '../components/RouterOsCard.vue'
 import UsersPanel from '../components/UsersPanel.vue'
 import ApiTokensPanel from '../components/ApiTokensPanel.vue'
@@ -606,20 +609,18 @@ const fixes = computed(() => {
   return [...new Set(out)]
 })
 const fixCopied = ref(false)
+const fixCopyFail = ref(false)
+const copyFail = ref(false)
 async function copyFix() {
-  try {
-    await navigator.clipboard.writeText(fixes.value.join('\n'))
-    fixCopied.value = true
-    setTimeout(() => (fixCopied.value = false), 1500)
-  } catch (e) { /* 非 https 下剪贴板不可用 */ }
+  fixCopied.value = await copyText(fixes.value.join('\n'))
+  fixCopyFail.value = !fixCopied.value
+  setTimeout(() => (fixCopied.value = false), 1500)
 }
 
 async function copy() {
-  try {
-    await navigator.clipboard.writeText(guide.value)
-    copied.value = true
-    setTimeout(() => (copied.value = false), 1500)
-  } catch (e) { /* 非 https 下剪贴板不可用 */ }
+  copied.value = await copyText(guide.value)
+  copyFail.value = !copied.value
+  setTimeout(() => (copied.value = false), 1500)
 }
 </script>
 

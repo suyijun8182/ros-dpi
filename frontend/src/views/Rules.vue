@@ -80,14 +80,15 @@
             </optgroup>
           </select>
           <template v-else>
-            <input class="input" v-model="f.app_id" :placeholder="t('rules.appId')" />
-            <input class="input" v-model="f.app_name" :placeholder="t('rules.appName')" />
+            <input class="input" v-model.trim="newId" :placeholder="t('rules.appId')" :aria-label="t('rules.appId')" />
+            <div class="err small" v-if="idTaken" role="alert">{{ t('rules.appIdTaken', { app: appName(idTaken) }) }}</div>
+            <input class="input" v-model.trim="f.app_name" :placeholder="t('rules.appName')" :aria-label="t('rules.appName')" />
             <select class="input" v-model="f.category">
               <option v-for="c in meta.categories" :key="c.id" :value="c.id">{{ catLabel(c) }}</option>
             </select>
           </template>
           <div class="err" v-if="formErr">{{ formErr }}</div>
-          <div><button class="btn primary" :disabled="!f.pattern || !f.app_id">{{ t('common.add') }}</button></div>
+          <div><button class="btn primary" :disabled="!f.pattern || (newApp ? !newId || !f.app_name || !!idTaken : !f.app_id)">{{ t('common.add') }}</button></div>
         </form>
         <div class="panel-b test">
           <input class="input" v-model="testDomain" :placeholder="t('rules.test')" @keyup.enter="test" />
@@ -328,10 +329,13 @@ async function unignore(pattern) {
   } catch (e) { formErr.value = e.message }
 }
 
+// 新建应用的 ID 单独存：和「已有应用」下拉框共用时会带出别的应用，域名就悄悄归错了
+const newId = ref('')
+const idTaken = computed(() => (newApp.value && newId.value ? meta.value.apps.find(a => a.id === newId.value) : null))
 async function add() {
   formErr.value = ''
   try {
-    const r = await http.post('/rules', { ...f, app_name: newApp.value ? f.app_name : null, category: newApp.value ? f.category : null })
+    const r = await http.post('/rules', { ...f, app_id: newApp.value ? newId.value : f.app_id, app_name: newApp.value ? f.app_name : null, category: newApp.value ? f.category : null })
     f.pattern = ''
     flash.value = t(r.reclass === 'queued' ? 'rules.cm.queued' : 'rules.cm.saved')
     if (r.reclass === 'queued') pollReclass()

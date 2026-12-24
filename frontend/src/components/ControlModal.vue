@@ -34,6 +34,7 @@
       <div class="row end"><button class="btn primary" @click="gen" :disabled="busy">{{ t('ctl.generate') }}</button></div>
       <template v-if="res">
         <div class="sec">{{ t('ctl.script') }}<span class="sp" /><button class="btn sm" @click="copy(res.script, 's')"><Icon name="copy" :size="14" />{{ copied === 's' ? t('ctl.copied') : t('ctl.copy') }}</button></div>
+        <div class="err small" v-if="copyErr" role="alert">{{ copyErr }}</div>
         <pre class="code">{{ res.script }}</pre>
         <ul class="notes"><li v-for="n in res.notes" :key="n" class="small muted">{{ n }}</li></ul>
         <div class="sec">{{ t('ctl.undo') }}<span class="sp" /><button class="btn sm" @click="copy(res.undo, 'u')"><Icon name="copy" :size="14" />{{ copied === 'u' ? t('ctl.copied') : t('ctl.copy') }}</button></div>
@@ -47,6 +48,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import http from '../api.js'
+import { copyText } from '../clipboard.js'
 import { appName, catName } from '../format.js'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
@@ -61,10 +63,12 @@ const res = ref(null)
 const err = ref('')
 const busy = ref(false)
 const copied = ref('')
+const copyErr = ref('')
 watch(() => props.open, async o => {
   if (o && !meta.value.apps.length) meta.value = await http.get('/meta')
   res.value = null
   err.value = ''
+  copied.value = copyErr.value = ''
 })
 const choices = computed(() => meta.value.groups.filter(g => !['common', 'other', 'unknown', 'database'].includes(g.id))
   .concat(meta.value.categories.filter(c => ['short_video', 'live', 'mobile_game', 'shopping', 'adult', 'stock'].includes(c.id))))
@@ -84,6 +88,7 @@ function toggleDay(x) {
 }
 async function gen() {
   err.value = ''
+  copied.value = copyErr.value = ''
   busy.value = true
   try {
     res.value = await http.post('/control/script', { target: props.target, target_id: String(props.targetId), ...f,
@@ -91,9 +96,10 @@ async function gen() {
   } catch (e) { err.value = e.message } finally { busy.value = false }
 }
 async function copy(text, k) {
-  try { await navigator.clipboard.writeText(text) } catch (e) { /* 浏览器不允许时手动选中复制 */ }
-  copied.value = k
-  setTimeout(() => (copied.value = ''), 1500)
+  const ok = await copyText(text)
+  copied.value = ok ? k : ''
+  copyErr.value = ok ? '' : t('common.copyFail')
+  if (ok) setTimeout(() => { if (copied.value === k) copied.value = '' }, 1500)
 }
 </script>
 

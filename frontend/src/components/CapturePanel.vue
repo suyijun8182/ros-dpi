@@ -83,6 +83,7 @@ async function stop() {
   try { await http.post('/diag/capture/stop'); await load() } catch (e) { err.value = e.message }
 }
 async function del(name) {
+  if (!confirm(t('diag.cap.delConfirm', { name }))) return
   try { await http.delete(`/diag/capture/${name}`); await load() } catch (e) { err.value = e.message }
 }
 async function download(name, kind) {

@@ -69,7 +69,7 @@
               <th class="m-hide">{{ t('audit.rule.scope') }}</th><th>{{ t('audit.rule.state') }}</th><th /></tr></thead>
             <tbody>
               <tr v-for="r in rules" :key="r.id">
-                <td><b>{{ r.name }}</b></td>
+                <td><b>{{ r.name }}</b> <span v-if="siteState.multi" class="pill grey">{{ siteText(r) }}</span></td>
                 <td class="small">{{ condText(r) }}</td>
                 <td class="m-hide small muted">{{ whenText(r) }}</td>
                 <td class="m-hide small muted">{{ r.hosts.length ? scopeText(r.hosts) : t('audit.rule.allHosts') }}</td>
@@ -229,6 +229,14 @@
             {{ h.name }} <span class="faint addr small">{{ h.ip }}</span></label>
         </div>
         <div class="faint small">{{ form.hosts.length ? scopeText(form.hosts) : t('audit.rule.allHostsHint') }}</div>
+        <template v-if="siteState.multi">
+          <label for="rf-site">{{ t('rules.siteScope') }}</label>
+          <select id="rf-site" class="input" :value="form.all_sites && !form.hosts.length ? 'all' : 'cur'" :disabled="!!form.hosts.length" @change="form.all_sites = $event.target.value === 'all'">
+            <option value="all">{{ t('audit.rule.allSites') }}</option>
+            <option value="cur">{{ t('audit.rule.thisSite', { site: siteName(siteState.current) }) }}</option>
+          </select>
+          <div class="faint small" v-if="form.hosts.length">{{ t('audit.rule.siteByHosts') }}</div>
+        </template>
         <template v-if="form.notify">
           <label>{{ t('audit.rule.channels') }}</label>
           <div class="chips">
@@ -257,6 +265,7 @@ import http, { enc, isAdmin } from '../api.js'
 import AccessLog from '../components/AccessLog.vue'
 import NotifyChannels from '../components/NotifyChannels.vue'
 import { L, loadScene, scene } from '../scenario.js'
+import { siteName, siteState } from '../site.js'
 import BarList from '../components/BarList.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
@@ -340,7 +349,7 @@ function edit(r) {
   appQ.value = hostQ.value = ''
   const base = { id: null, name: '', enabled: true, kind: 'group', value: '', hosts: [], days: '1234567', time_from: '00:00', time_to: '24:00', min_bytes: 0, notify: true, channels: [] }
   const x = { ...base, ...(r || {}) }
-  form.value = { ...x, hosts: [...x.hosts], channels: [...(x.channels || [])], min_mb: x.min_mb ?? Math.round((x.min_bytes || 0) / 1048576),
+  form.value = { ...x, hosts: [...x.hosts], channels: [...(x.channels || [])], all_sites: !x.site, min_mb: x.min_mb ?? Math.round((x.min_bytes || 0) / 1048576),
     time_to_ui: x.time_to === '24:00' ? '00:00' : x.time_to }
 }
 function toggleDay(d) {
@@ -359,7 +368,7 @@ async function saveRule() {
   const to = f.time_to_ui === '00:00' || !f.time_to_ui ? '24:00' : f.time_to_ui
   const body = { name: f.name, enabled: f.enabled, kind: f.kind, value: f.value || null, hosts: f.hosts, days: f.days,
     time_from: f.time_from || '00:00', time_to: to, min_bytes: Math.round((f.min_mb || 0) * 1048576), notify: f.notify,
-    channels: f.channels }
+    channels: f.channels, all_sites: f.all_sites }
   try {
     if (f.id) await http.put(`/audit/rules/${f.id}`, body)
     else await http.post('/audit/rules', body)
@@ -367,8 +376,10 @@ async function saveRule() {
     await loadRules()
   } catch (e) { formErr.value = e.message }
 }
+const siteText = r => (r.site ? siteName(r.site) : t('audit.rule.allSites'))
 async function del(r) {
-  if (!confirm(t('common.confirmDelete'))) return
+  const message = t('audit.rule.delConfirm', { name: r.name })
+  if (!confirm(siteState.multi ? message + '\n' + t('rules.appliesTo', { scope: siteText(r) }) : message)) return
   err.value = ''
   try {
     await http.delete(`/audit/rules/${r.id}`)

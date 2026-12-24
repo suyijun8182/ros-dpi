@@ -46,6 +46,7 @@ export default {
   nav: { overview: '全网概览', people: '人员', hosts: '主机监控', apps: '应用统计', flow: '流量流向', audit: '审计日志', rules: '识别规则', settings: '系统设置', logout: '退出登录' },
   range: { today: '今日', yesterday: '昨日', week: '本周', month: '本月', last7: '近 7 天', last30: '近 30 天' },
   common: {
+    copyFail: '浏览器不允许自动复制，请手动选中下面的内容复制',
     up: '上行', down: '下行', total: '总流量', flows: '连接数', rate: '实时速率', hosts: '终端', apps: '应用',
     loading: '加载中…', empty: '暂无数据', save: '保存', saved: '已保存', cancel: '取消', delete: '删除',
     edit: '编辑', add: '添加', search: '搜索', refresh: '刷新', back: '返回', online: '在线', offline: '离线',
@@ -135,6 +136,7 @@ export default {
     destSearch: '搜索域名或 IP，回车', dest: '访问目标', mainApp: '主要应用', subdomains: '{n} 个子域名',
   },
   rules: {
+    appIdTaken: '这个 ID 已经是应用「{app}」，请换一个，或切换到「已有应用」',
     appliesTo: '生效范围：{scope}',
     siteScope: '生效站点', anyScope: '全部范围', globalScope: '全局规则',
     searchPattern: '搜索域名、IP 段或端口', searchTarget: '搜索应用名称或 ID',
@@ -271,6 +273,7 @@ export default {
     tab: { logs: '访问日志', notify: '通知渠道', sharing: '私接检测', events: '审计事件', rules: '审计规则', report: '报表', oplog: '操作日志' },
     htab: { overview: '概览', log: '访问日志', timeline: '上网时间线' },
     log: {
+      exportFail: '导出失败',
       info: '一条记录是一次访问：同一终端用同一应用访问同一目标，间隔不超过 5 分钟算同一次，超过 1 小时按小时切开。保留 {days} 天，可导出 CSV。',
       search: '搜索终端、域名、IP、应用，回车', allGroups: '全部大类', count: '共 {n} 条', time: '时间',
       empty: '这段时间没有访问记录。访问日志从 v0.4.0 开始记录；一次访问在 5 分钟没有新流量后算结束，随后写入。',
@@ -279,6 +282,8 @@ export default {
     ev: { info: '终端的访问命中审计规则时记一条事件，开启推送的规则会同时发到通知通道。同一规则同一终端一小时最多记一次；设了流量门槛的一天最多一次。',
       list: '事件列表', st0: '未推送', st1: '已推送', st2: '待推送（免打扰）', manage: '管理规则', rule: '规则', hit: '命中内容', notified: '推送', yes: '已推送', no: '未推送', empty: '这段时间没有审计事件。' },
     rule: {
+      allSites: '全部站点', thisSite: '仅当前站点（{site}）',
+      siteByHosts: '限定了终端、人员或部门的规则只对当前站点生效', delConfirm: '删除规则“{name}”？',
       info: '按应用大类、分类、具体应用、域名、流量或新设备设置规则，可限定星期、时段和终端。每分钟检查一次。',
       templates: '常用模板', list: '规则列表', add: '新建规则', edit: '编辑规则', cond: '条件', when: '生效时间', scope: '适用终端',
       state: '状态', nHosts: '{n} 台终端', allHosts: '全部终端', on: '启用', off: '停用', push: '推送', empty: '还没有审计规则。可以从上面的模板开始。',
@@ -321,6 +326,7 @@ export default {
   },
   diag: {
     acc: {
+      delConfirm: '删除这条识别校验（{host} · {app}）？结果会立即永久删除。',
       title: '识别校验',
       overall: '已完成 {n} 次：命中 {p}，含同类 {c}',
       intro: '用"已知答案"核对识别得准不准：选一台终端和一个应用，点开始，在这台设备上只用这个应用几分钟，再点结束；也可以直接校验刚过去的几分钟。手机后台本来就有推送、系统更新等流量，命中率不会是 100%，重点看"认错"里排前面的是什么。',
@@ -332,6 +338,7 @@ export default {
       kind: { hit: '命中', same_cat: '同类', vague: '笼统', wrong: '认错' },
     },
     cap: {
+      delConfirm: '删除抓包 {name}？文件会立即永久删除。',
       title: '抓包采样', beta: '实验',
       intro: '把路由器镜像过来的包原样存成 pcap，同时记下 ROS-DPI 对每条连接的识别结果，用 nDPI 等工具离线对照，看哪些认不出来的流量按包内容能认出来。采样不改变任何统计。',
       rosTitle: '采样前在 RouterOS 上加临时嗅探规则（只镜像每条连接开头约 4KB）',

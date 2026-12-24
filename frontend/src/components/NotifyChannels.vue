@@ -250,6 +250,8 @@
       </div>
       <div class="err" v-if="err">{{ err }}</div>
     </div>
+    <div v-else-if="loadErr" class="panel-b"><div class="err" role="alert">{{ t('common.loadFail') }}: {{ loadErr }}</div>
+      <button class="btn sm" @click="load">{{ t('common.retry') }}</button></div>
     <div v-else class="empty">{{ t('common.loading') }}</div>
   </div>
 </template>
@@ -269,6 +271,7 @@ const last = ref({})
 const cur = ref('telegram')
 const quiet = reactive({ from: '', to: '' })
 const err = ref('')
+const loadErr = ref('')
 const saved = ref(false)
 const saving = ref(false)
 const testing = ref(false)
@@ -301,10 +304,16 @@ function fill(r) {
   last.value = r.last || {}
   quiet.from = r.quiet_from || ''
   quiet.to = r.quiet_to || ''
-  // 默认停在第一个已启用的渠道
-  if (!r.config[cur.value] || !r.config[cur.value].enabled) cur.value = r.enabled[0] || cur.value
 }
-async function load() { fill(await http.get('/audit/notify')) }
+async function load() {
+  loadErr.value = ''
+  try {
+    const r = await http.get('/audit/notify')
+    // 打开页面时停在第一个已启用的渠道；保存后不跳，留在正在编辑的渠道
+    if (!r.config[cur.value]?.enabled) cur.value = r.enabled[0] || cur.value
+    fill(r)
+  } catch (e) { loadErr.value = e.message }
+}
 async function save() {
   err.value = ''
   saving.value = true

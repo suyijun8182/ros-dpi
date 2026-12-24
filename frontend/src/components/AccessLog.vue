@@ -2,12 +2,13 @@
   <!-- 访问日志表格：审计页（全部终端）和终端详情（固定一台终端）共用 -->
   <div>
     <div class="flt">
-      <input id="al-q" class="input q" v-model="q" :placeholder="t('audit.log.search')" :aria-label="t('audit.log.search')" @keyup.enter="load(1)" />
-      <select id="al-group" class="input sel" v-model="group" :aria-label="t('apps.group')" @change="load(1)">
+      <input id="al-q" class="input q" v-model="q" :placeholder="t('audit.log.search')" :aria-label="t('audit.log.search')" @keyup.enter="search" />
+      <button class="btn sm" @click="search">{{ t('common.search') }}</button>
+      <select id="al-group" class="input sel" v-model="group" :aria-label="t('apps.group')" @change="search">
         <option value="">{{ t('audit.log.allGroups') }}</option>
         <option v-for="g in groups" :key="g.id" :value="g.id">{{ groupName(g) }}</option>
       </select>
-      <select v-if="!host && !person && scene.people.length" id="al-person" class="input sel" v-model="who" :aria-label="L('person')" @change="load(1)">
+      <select v-if="!host && !person && scene.people.length" id="al-person" class="input sel" v-model="who" :aria-label="L('person')" @change="search">
         <option value="">{{ L('allPeople') }}</option>
         <option v-for="p in scene.people" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>
@@ -15,6 +16,8 @@
       <span class="faint small" v-if="d">{{ t('audit.log.count', { n: d.total.toLocaleString() }) }}</span>
       <button class="btn sm" @click="exportCsv" :disabled="!d || !d.total || exporting"><Icon name="download" :size="15" />{{ t('common.export') }}</button>
     </div>
+    <div class="err fe" v-if="exportErr" role="alert">{{ exportErr }}</div>
+    <div class="err fe" v-if="err" role="alert">{{ err }} <button class="btn sm" @click="load(failed)">{{ t('common.retry') }}</button></div>
     <div class="tbl-wrap">
       <table class="tbl">
         <thead><tr>
@@ -38,12 +41,12 @@
         </tbody>
       </table>
       <div v-if="d && !d.rows.length" class="empty">{{ t('audit.log.empty') }}</div>
-      <div v-if="!d" class="empty">{{ t('common.loading') }}</div>
+      <div v-if="!d && !err" class="empty">{{ t('common.loading') }}</div>
     </div>
     <div class="pager" v-if="d && d.total > d.size">
-      <button class="btn sm" :disabled="page <= 1" @click="load(page - 1)">‹</button>
+      <button class="btn sm" :disabled="loading || page <= 1" @click="load(page - 1)">‹</button>
       <span class="num small">{{ page }} / {{ pages }}</span>
-      <button class="btn sm" :disabled="page >= pages" @click="load(page + 1)">›</button>
+      <button class="btn sm" :disabled="loading || page >= pages" @click="load(page + 1)">›</button>
     </div>
   </div>
 </template>
@@ -62,6 +65,11 @@ const props = defineProps({ host: String, person: [Number, String] })
 const { t, locale } = useI18n()
 const d = ref(null)
 const q = ref('')
+const applied = ref('')            // 已经生效的搜索词：翻页、导出都用它，和表格内容保持一致
+const err = ref('')
+const exportErr = ref('')
+const loading = ref(false)
+const failed = ref(1)
 const group = ref('')
 const page = ref(1)
 const groups = ref([])
@@ -74,36 +82,56 @@ function clock(ts, ref0) {
   const x = new Date(ts * 1000)
   const s = `${pad(x.getHours())}:${pad(x.getMinutes())}:${pad(x.getSeconds())}`
   const base = new Date((ref0 || Date.now() / 1000) * 1000)
-  return x.toDateString() === base.toDateString() || ref0 ? s : `${x.getMonth() + 1}/${x.getDate()} ${s}`
+  return x.toDateString() === base.toDateString() ? s : `${x.getMonth() + 1}/${x.getDate()} ${s}`
 }
 
 const who = ref('')
 watch(() => scene.people, people => {
   if (who.value && !people.some(p => p.id === who.value)) {
     who.value = ''
-    if (scene.loaded) load(1)
+    if (scene.loaded) query()
   }
 })
-const params = () => ({ range: ui.range, host: props.host || undefined, person: props.person || who.value || undefined, q: q.value.trim() || undefined, group: group.value || undefined })
+const params = () => ({ range: ui.range, host: props.host || undefined, person: props.person || who.value || undefined, q: applied.value || undefined, group: group.value || undefined })
 let seq = 0
 async function load(p = page.value) {
   const my = ++seq
-  page.value = p
-  const result = await http.get('/audit/logs', { params: { ...params(), page: p, size: 50 } })
-  if (my === seq) d.value = result
+  loading.value = true
+  err.value = ''
+  try {
+    const result = await http.get('/audit/logs', { params: { ...params(), page: p, size: 50 } })
+    if (my !== seq) return
+    d.value = result
+    page.value = p
+  } catch (e) {
+    if (my !== seq) return
+    err.value = `${t('common.loadFail')}: ${e.message}`
+    failed.value = p
+  } finally { if (my === seq) loading.value = false }
+}
+// 换了条件：旧结果不再对应新条件，先清掉
+function query() {
+  d.value = null
+  page.value = 1
+  load(1)
+}
+function search() {
+  applied.value = q.value.trim()
+  query()
 }
 async function exportCsv() {
   exporting.value = true
+  exportErr.value = ''
   try {
     const blob = await http.get('/audit/logs.csv', { params: params(), responseType: 'blob', timeout: 120000 })
     downloadBlob(blob, `rosdpi-access-log.csv`)
-  } finally { exporting.value = false }
+  } catch (e) { exportErr.value = `${t('audit.log.exportFail')}: ${e.message}` } finally { exporting.value = false }
 }
 onMounted(async () => {
   loadScene()
   try { groups.value = (await http.get('/meta')).groups.filter(g => g.id !== 'unknown') } catch (e) { /* 只影响筛选 */ }
 })
-watch([() => ui.range, () => props.host, () => props.person], () => load(1), { immediate: true })
+watch([() => ui.range, () => props.host, () => props.person], query, { immediate: true })
 </script>
 
 <style scoped>
@@ -111,6 +139,7 @@ watch([() => ui.range, () => props.host, () => props.person], () => load(1), { i
 .q { width: 260px; height: 32px; }
 .sel { width: 160px; height: 32px; }
 .sp { flex: 1; }
+.fe { padding: 0 18px 12px; }
 .tm { line-height: 1.4; }
 .hl { font-weight: 500; }
 .hl:hover { color: var(--brand-ink); }

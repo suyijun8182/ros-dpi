@@ -107,6 +107,7 @@ async function stop(p) {
   try { await http.post(`/accuracy/probes/${p.id}/stop`); await load() } catch (e) { err.value = e.message }
 }
 async function del(p) {
+  if (!confirm(t('diag.acc.delConfirm', { host: p.host.name, app: appName(p.expected) }))) return
   try { await http.delete(`/accuracy/probes/${p.id}`); await load() } catch (e) { err.value = e.message }
 }
 

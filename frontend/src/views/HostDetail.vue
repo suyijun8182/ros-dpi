@@ -111,7 +111,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AccessLog from '../components/AccessLog.vue'
@@ -144,17 +144,21 @@ loadScene()
 const infoErr = ref('')
 async function setDtype(el) {
   infoErr.value = ''
+  const key = props.hostKey
   try {
-    const r = await http.put(`/hosts/${enc(props.hostKey)}/dtype`, { dtype: el.value || null })
+    const r = await http.put(`/hosts/${enc(key)}/dtype`, { dtype: el.value || null })
+    if (key !== props.hostKey || !d.value) return   // 等响应时已经切到别的终端
     Object.assign(d.value, { dtype: r.dtype, dtype_manual: r.dtype_manual })
-  } catch (e) { el.value = d.value.dtype_manual || ''; infoErr.value = e.message }
+  } catch (e) { if (key !== props.hostKey || !d.value) return; el.value = d.value.dtype_manual || ''; infoErr.value = e.message }
 }
 async function setPerson(el) {
   infoErr.value = ''
+  const key = props.hostKey
   try {
-    const r = await http.put('/devices/bind', { host: props.hostKey, person_id: el.value ? +el.value : null })
+    const r = await http.put('/devices/bind', { host: key, person_id: el.value ? +el.value : null })
+    if (key !== props.hostKey || !d.value) return
     d.value.person = r.person
-  } catch (e) { el.value = d.value.person ? d.value.person.id : ''; infoErr.value = e.message }
+  } catch (e) { if (key !== props.hostKey || !d.value) return; el.value = d.value.person ? d.value.person.id : ''; infoErr.value = e.message }
 }
 const HTABS = ['overview', 'log', 'timeline']
 const route = useRoute()
@@ -163,9 +167,18 @@ const tab = computed(() => (HTABS.includes(route.query.tab) ? route.query.tab : 
 const setTab = k => router.replace({ query: k === 'overview' ? {} : { tab: k } })
 
 const defBy = computed(() => (d.value && d.value.mac ? 'mac' : 'ip'))
+// 站内从一台终端跳到另一台时组件会复用：先清掉上一台的数据和表单，免得把它的名字存到新终端上
+watch(() => props.hostKey, () => {
+  d.value = null
+  alias.value = openGroup.value = aliasErr.value = infoErr.value = ''
+  saved.value = ctl.value = false
+})
 const { loading, error } = usePoll(async () => {
+  const key = props.hostKey
+  const r = await http.get(`/hosts/${enc(key)}/detail`, { params: { range: ui.range } })
+  if (key !== props.hostKey) return   // 上一台终端的迟到响应
   const first = !d.value
-  d.value = await http.get(`/hosts/${enc(props.hostKey)}/detail`, { params: { range: ui.range } })
+  d.value = r
   if (first) {
     alias.value = d.value.alias || ''
     by.value = d.value.alias_by || defBy.value
@@ -179,12 +192,14 @@ const appsShown = computed(() => d.value.apps.filter(a => !openGroup.value || a.
 
 async function saveAlias() {
   aliasErr.value = ''
+  const key = props.hostKey
   try {
-    const r = await http.patch(`/hosts/${enc(props.hostKey)}`, { alias: alias.value, by: by.value })
+    const r = await http.patch(`/hosts/${enc(key)}`, { alias: alias.value, by: by.value })
+    if (key !== props.hostKey || !d.value) return
     Object.assign(d.value, { alias: r.alias, alias_by: r.alias_by, name: r.name })
     saved.value = true
     setTimeout(() => (saved.value = false), 1500)
-  } catch (e) { aliasErr.value = e.message }
+  } catch (e) { if (key === props.hostKey) aliasErr.value = e.message }
 }
 </script>
 
