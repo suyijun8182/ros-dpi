@@ -50,7 +50,7 @@ function lineChart(lines, labels, kind, { area = false, compact = false } = {}) 
   const f = formatter(kind)
   return {
     textStyle: { fontFamily: FONT },
-    grid: compact ? { left: 0, right: 0, top: 4, bottom: 0 } : { left: 8, right: 18, top: 44, bottom: 4, containLabel: true },
+    grid: compact ? { left: 0, right: 0, top: 4, bottom: 0 } : { left: 8, right: 18, top: 44, bottom: 4, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
     legend: compact ? undefined : {
       top: 4, left: 'center', itemWidth: 28, itemHeight: 12, itemGap: 22,
       textStyle: { color: css('--ink'), fontFamily: FONT, fontSize: 13 },
@@ -95,13 +95,17 @@ export function trendOption(points, gran = 'hour', { asRate = false, unit = 'bit
   ], points.map(p => fmtTime(p.ts, gran)), kind)
 }
 
+/** 图例翻页按钮：能点的用品牌色，到头的变淡 */
+const legendPager = () => ({ pageIconColor: css('--brand-ink'), pageIconInactiveColor: css('--line-strong'), pageIconSize: 11,
+  pageTextStyle: { color: css('--muted'), fontFamily: FONT }, pageButtonItemGap: 8 })
+
 /** 按应用大类拆分的历史流量：每个大类一条线（颜色固定跟随大类），最多 7 个大类 + 其他 */
 export function groupsOption(tg) {
   const lines = tg.series.map(s => ({
     name: groupName(s), color: s.id === '__other' ? css('--line-strong') : groupHex(s.id), data: s.values,
   }))
   const opt = lineChart(lines, tg.ts.map(ts => fmtTime(ts, tg.gran)), 'bytes')
-  opt.legend = { ...opt.legend, type: 'scroll' }
+  opt.legend = { ...opt.legend, type: 'scroll', ...legendPager() }
   return opt
 }
 
@@ -228,7 +232,7 @@ export function treemapOption(items) {
             formatter: p => `${p.name}  ${pct(p.value / sum, 0)}` } },
         // 第 2 层：小类
         { itemStyle: { borderColor: panel, borderWidth: 1, gapWidth: 1, borderRadius: 4 }, upperLabel: { show: false },
-          label: { show: true, fontSize: 12, lineHeight: 16, padding: [6, 8], overflow: 'truncate',
+          label: { show: true, position: [0, 0], align: 'left', verticalAlign: 'top', fontSize: 12, lineHeight: 16, padding: [6, 8], overflow: 'truncate',
             formatter: p => `${p.name}\n{s|${bytes(p.value)}}`, rich: { s: { fontSize: 11 } } } },
       ],
       data: items.map(node),
@@ -253,8 +257,7 @@ export function pieOption(items, { legend = true, narrow = false } = {}) {
       itemWidth: 22, itemHeight: 12,
       icon: 'roundRect', textStyle: { color: css('--ink'), fontFamily: FONT, fontSize: 13, rich: { p: { color: css('--muted'), fontSize: 12, padding: [0, 0, 0, 6] } } },
       formatter: n => `${n}{p|${share.get(n) || ''}}`,
-      pageIconColor: css('--brand-ink'), pageIconInactiveColor: css('--line-strong'), pageIconSize: 11,
-      pageTextStyle: { color: css('--muted'), fontFamily: FONT }, pageButtonItemGap: 8,
+      ...legendPager(),
     } : undefined,
     series: [{
       type: 'pie', radius: !legend ? '82%' : narrow ? '58%' : '72%',
@@ -282,7 +285,7 @@ export function gaugeOption(score) {
       pointer: { show: false }, anchor: { show: false }, title: { show: false },
       detail: { valueAnimation: true, offsetCenter: [0, '8%'], fontFamily: FONT, fontSize: 34, fontWeight: 600, color,
         formatter: v => `{v|${Math.round(v)}}{u|${t('health.points')}}`,
-        rich: { v: { fontSize: 34, fontWeight: 600, color, fontFamily: FONT }, u: { fontSize: 15, color, padding: [8, 0, 0, 2] } } },
+        rich: { v: { fontSize: 34, fontWeight: 600, color, fontFamily: FONT }, u: { fontSize: 15, fontWeight: 400, color, padding: [8, 0, 0, 2] } } },
       data: [{ value: score }],
     }],
   }
