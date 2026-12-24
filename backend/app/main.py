@@ -154,6 +154,36 @@ def _auto_update_rules():
         updater.check(reload=engine.reload_classifier)
 
 
+def _auto_update_app():
+    """程序自动更新（仅 Linux 二进制部署，默认关闭）；结果记到操作日志"""
+    if not database.is_configured():
+        return
+    from app import oplog, selfupdate
+    with database.session() as db:
+        row = db.get(Setting, "app_auto_update")
+        if row is None or row.value != "1":
+            return
+    try:
+        res = selfupdate.auto_update(__version__)
+    except selfupdate.Busy:
+        return
+    except RuntimeError as e:
+        with database.session() as db:
+            oplog.log(db, None, "auto", "self_update", {"error": str(e)[:200]}, ok=False)
+        raise
+    if res:
+        with database.session() as db:
+            oplog.log(db, None, "auto", "self_update", res)
+        print(f"[update] {res['message']}", flush=True)
+
+
+def _confirm_update():
+    """数据库已连上（含表结构升级），更新后的版本算运行正常"""
+    if database.is_configured():
+        from app import updateguard
+        updateguard.confirm()
+
+
 def _auto_reclassify():
     """识别库更新或过了零点后自动重算历史分类（debug14）：指纹没变就不动，变了才重算"""
     if not _auto_update_on():
@@ -237,6 +267,9 @@ async def lifespan(app: FastAPI):
                    next_run_time=started + timedelta(minutes=15))
     schedule_heavy(_auto_update_rules, "rules-update", "interval", hours=6,
                    next_run_time=started + timedelta(minutes=4))
+    # 程序自动更新：凌晨 4 点起随机错开半小时；放在 heavy 队列，不会在历史重算等长任务中途重启
+    schedule_heavy(_auto_update_app, "app-update", "cron", hour=4, minute=0, jitter=1800)
+    sched.add_job(_safe(_confirm_update, "update-confirm"), "interval", minutes=2, max_instances=1, coalesce=True)
     # 审计报表：日报每天 08:00 推送昨天的，周报每周一 08:30 推送近 7 天的（在审计 → 报表里开启）
     sched.add_job(_safe(lambda: audit.push_report("daily"), "report-daily", interval_seconds=86400), "cron", hour=8, minute=0)
     # 终端类型：每小时按主机名、MAC 厂商、最近用过的应用重新识别；MAC 厂商库每 30 天更新

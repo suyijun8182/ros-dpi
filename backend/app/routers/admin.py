@@ -290,6 +290,7 @@ class SettingsIn(BaseModel):
     adguard_username: str | None = Field(None, max_length=255)
     adguard_password: str | None = Field(None, max_length=255)
     rules_auto_update: bool | None = None
+    app_auto_update: bool | None = None   # Linux 二进制部署的程序自动更新
     share_enabled: bool | None = None
     share_hub_url: str | None = Field(None, max_length=255)   # 社区主站地址；空字符串表示恢复内置默认
     integrations_site: str | None = Field(None, max_length=32)  # 外部数据源接到哪个站点（多站点）
@@ -482,6 +483,8 @@ def _save_settings(req, request, user, db):
         integrations.apply({k: _get(db, k, None) for k in (*integrations.KEYS, integrations.SITE_KEY)})
     if req.rules_auto_update is not None:
         _put(db, "rules_auto_update", "1" if req.rules_auto_update else "0")
+    if req.app_auto_update is not None:
+        _put(db, "app_auto_update", "1" if req.app_auto_update else "0")
     share_changed = False
     if req.share_hub_url is not None:
         v = req.share_hub_url.strip().rstrip("/")
@@ -592,10 +595,10 @@ def system_deployments(db: Session = Depends(get_db)):
 
 
 @router.get("/system/update")
-def system_update_status():
+def system_update_status(db: Session = Depends(get_db)):
     """Linux 二进制部署的版本检测（debug18）：当前版本 vs GitHub 最新 Release"""
     from app import selfupdate
-    return selfupdate.status(__version__)
+    return {**selfupdate.status(__version__), "auto": _get(db, "app_auto_update", "0") == "1", "tz": get_settings().tz}
 
 
 @router.post("/system/update")

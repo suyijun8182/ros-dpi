@@ -228,6 +228,8 @@ export default {
     title: '版本更新', current: '当前版本 v{v}', available: '有新版本 v{v}', uptodate: '已是最新版本',
     btn: '一键更新', running: '更新中，服务将自动重启…', done: '更新完成', confirm: '下载新版本并自动重启服务？',
     docker: 'Docker 部署请在服务器上执行 docker compose pull && docker compose up -d',
+    auto: '自动更新', autoHint: '每天凌晨 4:00–4:30（{tz}）检查，新版本发布满 24 小时后自动安装并重启服务，重启时采集会短暂中断。新版本连续启动失败时自动退回旧版本。结果记在操作日志。',
+    rolledBack: '更新后没能正常启动，已自动退回当前版本，不会再自动安装它',
   },
   sources: {
     title: '外部数据源', hint: '可选。家里有旁路代理（sing-box）或内网 DNS（MosDNS）时接入，识别会准很多；地址和密钥按你自己的环境填写',
@@ -316,7 +318,7 @@ export default {
     op: {
       info: '登录、改设置、改规则、导出日志等操作都记在这里，密码和密钥不会记录。', action: '操作', detail: '详情', ok: '成功', fail: '失败',
       actions: { login: '登录', setup_admin: '创建管理员', change_password: '修改密码', settings: '修改系统设置', rule_add: '添加识别规则',
-        import_requests: '导入请求日志',
+        import_requests: '导入请求日志', self_update: '更新程序版本',
         rule_delete: '删除识别规则', library_update: '更新识别库', rename_host: '终端改名', name_set: '设置名称', name_delete: '删除名称',
         export_logs: '导出访问日志', audit_rule_add: '新建审计规则', audit_rule_edit: '修改审计规则', audit_rule_delete: '删除审计规则',
         notify_channels: '修改通知通道', report_settings: '修改报表推送', person_add: '添加人员', person_edit: '修改人员', person_delete: '删除人员', person_bind: '设备归属', dept_add: '添加部门', dept_edit: '修改部门', dept_delete: '删除部门', host_dtype: '修改终端类型', analysis_settings: '修改分析设置', compliance: '修改日志与留存', control_script: '生成管控命令', user_add: '新建用户', user_edit: '修改用户', user_delete: '删除用户' },

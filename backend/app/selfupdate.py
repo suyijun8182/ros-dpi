@@ -6,7 +6,8 @@
   0.6.24 起 install.sh 以专用用户 ros-dpi 运行服务，二进制放在 <安装目录>/bin（该用户可写），
   重启靠进程自己退出、由 systemd 的 Restart=always 拉起；旧版装出来的 root 服务仍用 systemctl restart。
 - 完整性：先下载 Release 里的 SHA256SUMS，tar 包哈希对不上（或 Release 没有 SHA256SUMS）一律拒绝更新。
-- 替换前把旧二进制留成 <binary>.bak，新版本起不来时可以手工 mv 回去。
+- 替换前把旧二进制留成 <binary>.bak；新版本连续启动失败会自动换回（见 updateguard.py），也可以手工 mv 回去。
+- 自动更新（默认关闭）：每天凌晨检查，发布满 24 小时才装，退回过的版本不再自动装。
 """
 import hashlib
 import os
@@ -19,11 +20,15 @@ import tarfile
 import tempfile
 import threading
 import time
+from datetime import datetime
 
 import httpx
 
+from app import updateguard
+
 REPO = "suyijun8182/ros-dpi"
-_state = {"checked": 0, "latest": "", "error": ""}
+_state = {"checked": 0, "latest": "", "error": "", "published": 0}
+AUTO_MIN_AGE = 24 * 3600   # 自动更新只装发布满这么久的版本，避开刚发布就发现有问题的
 _lock = threading.Lock()   # 同一时间只允许一次更新（非阻塞获取，第二个请求直接返回“正在更新”）
 _MIN_SIZE = 10 * 1024 * 1024
 
@@ -40,15 +45,17 @@ def latest_release() -> tuple[str, str]:
     """(最新版本号, 错误)；缓存 1 小时，避免每次打开设置页都打 GitHub API"""
     if time.time() - _state["checked"] < 3600 and (_state["latest"] or _state["error"]):
         return _state["latest"], _state["error"]
-    tag, err = "", ""
+    tag, err, published = "", "", 0
     try:
         r = httpx.get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=10.0,
                       headers={"User-Agent": "ros-dpi"})
         r.raise_for_status()
-        tag = str(r.json().get("tag_name") or "").lstrip("v")
+        data = r.json()
+        tag = str(data.get("tag_name") or "").lstrip("v")
+        published = int(datetime.fromisoformat(str(data["published_at"]).replace("Z", "+00:00")).timestamp())
     except Exception as e:  # noqa: BLE001
         err = f"{type(e).__name__}: {str(e)[:120]}"
-    _state.update(checked=int(time.time()), latest=tag, error=err)
+    _state.update(checked=int(time.time()), latest=tag, error=err, published=published)
     return tag, err
 
 
@@ -62,8 +69,12 @@ def _ver_tuple(v: str) -> tuple:
 def status(current: str) -> dict:
     latest, err = latest_release()
     available = bool(latest and err == "" and _ver_tuple(latest) > _ver_tuple(current))
+    failed = updateguard.failed_version(_exe()) if _frozen() else ""
+    if _ver_tuple(failed) <= _ver_tuple(current):   # 之后已手工装上这个或更新的版本，提示作废
+        failed = ""
     return {"current": current, "latest": latest, "available": available,
-            "supported": _frozen(), "error": err}
+            "supported": _frozen(), "error": err,
+            "failed": failed}
 
 
 def _exe() -> str:
@@ -117,13 +128,27 @@ def _restart():
     threading.Timer(2.0, os.kill, (os.getpid(), signal.SIGTERM)).start()
 
 
-def perform(current: str) -> dict:
+def auto_update(current: str) -> dict | None:
+    """定时任务调用：有合适的新版本就更新并返回 perform 的结果；没有要装的返回 None"""
+    if not _frozen():
+        return None
+    latest, err = latest_release()
+    if err:
+        raise RuntimeError(f"取不到最新版本：{err}")
+    if _ver_tuple(latest) <= _ver_tuple(current) or latest == updateguard.failed_version(_exe()):
+        return None
+    if time.time() - _state["published"] < AUTO_MIN_AGE:
+        return None
+    return perform(current, latest)
+
+
+def perform(current: str, version: str | None = None) -> dict:
     """下载新版本二进制 → 校验 SHA256 → 备份旧版 → 原子替换 → 延迟重启服务。返回给前端的说明。
-    所有失败都转成 RuntimeError（可读的中文说明），并发调用抛 Busy"""
+    所有失败都转成 RuntimeError（可读的中文说明），并发调用抛 Busy。version：只装这个版本（自动更新已按它判断过），不填则装最新的"""
     if not _lock.acquire(blocking=False):
         raise Busy("已有一次更新正在进行，请稍候")
     try:
-        return _perform(current)
+        return _perform(current, version)
     except RuntimeError:
         raise
     except httpx.HTTPStatusError as e:
@@ -140,10 +165,10 @@ def perform(current: str) -> dict:
         _lock.release()
 
 
-def _perform(current: str) -> dict:
+def _perform(current: str, version: str | None = None) -> dict:
     if not _frozen():
         raise RuntimeError("仅二进制部署支持一键更新；Docker 部署请在服务器上执行 docker compose pull && docker compose up -d")
-    latest, err = latest_release()
+    latest, err = (version, "") if version else latest_release()
     if err or not latest:
         raise RuntimeError(f"取不到最新版本：{err or '未知'}")
     if _ver_tuple(latest) <= _ver_tuple(current):
@@ -193,7 +218,12 @@ def _perform(current: str) -> dict:
         except OSError:
             shutil.copy2(exe, bak)
         # rename 是原子操作：正在运行的二进制可以被 rename 覆盖（inode 仍由进程持有）
-        os.replace(tmp_bin, exe)
+        updateguard.begin(exe, latest)
+        try:
+            os.replace(tmp_bin, exe)
+        except OSError:
+            updateguard.cancel(exe)
+            raise
     finally:
         for p in tmps:   # 成功时 tmp_bin 已被 rename 走，只剩 tar；失败时两个都清掉
             try:
@@ -201,7 +231,7 @@ def _perform(current: str) -> dict:
                     os.remove(p)
             except OSError:
                 pass
-    rollback = f"旧版本已备份为 {bak}，新版本起不来时可手工 mv 回去再 sudo systemctl restart ros-dpi"
+    rollback = f"旧版本已备份为 {bak}，新版本连续启动失败会自动换回；也可手工 mv 回去再 sudo systemctl restart ros-dpi"
     try:
         _restart()
     except OSError as e:   # 二进制已经换好，只是没能自动重启：提示手工重启，不当作失败

@@ -266,6 +266,12 @@
         <div v-else class="small muted">{{ t('common.loading') }}</div>
         <div v-if="updErr" class="err small">{{ updErr }}</div>
         <div v-if="updMsg" class="muted small">{{ updMsg }}</div>
+        <div v-if="upd?.failed" class="small"><span class="pill warn">v{{ upd.failed }}</span> {{ t('upd.rolledBack') }}</div>
+        <div v-if="upd?.supported" class="auto-upd">
+          <label class="toggle"><input id="app-auto-update" type="checkbox" :checked="upd.auto" :disabled="autoBusy" aria-describedby="auto-upd-hint" @change="setAutoUpdate($event.target)" /><span /></label>
+          <div><label for="app-auto-update"><b>{{ t('upd.auto') }}</b></label>
+            <div id="auto-upd-hint" class="faint small">{{ t('upd.autoHint', { tz: upd.tz }) }}</div></div>
+        </div>
         <div v-if="upd?.supported && upd.available" class="acts">
           <span class="sp" />
           <button class="btn primary" :disabled="updating" @click="doUpdate">
@@ -497,6 +503,15 @@ async function loadUpdate() {
 async function loadDeploys() {
   try { deploys.value = await http.get('/system/deployments') } catch (e) { deploys.value = null }
 }
+const autoBusy = ref(false)
+async function setAutoUpdate(box) {
+  updErr.value = ''
+  autoBusy.value = true
+  try {
+    await http.put('/settings', { app_auto_update: box.checked })
+    upd.value.auto = box.checked
+  } catch (e) { box.checked = upd.value.auto; updErr.value = e.message } finally { autoBusy.value = false }
+}
 async function doUpdate() {
   if (!confirm(t('upd.confirm'))) return
   updating.value = true
@@ -631,6 +646,14 @@ async function copy() {
 .mb { margin-bottom: 14px; }
 .site-tag { margin-right: 10px; }
 .small { font-size: 12.5px; }
+.auto-upd { display: flex; gap: 12px; align-items: flex-start; }
+.toggle { position: relative; width: 38px; height: 22px; flex: none; cursor: pointer; }
+.toggle input { opacity: 0; width: 0; height: 0; }
+.toggle span { position: absolute; inset: 0; background: var(--line-strong); border-radius: 11px; transition: background .15s; }
+.toggle span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.toggle input:checked + span { background: var(--ok); }
+.toggle input:checked + span::after { transform: translateX(16px); }
+.toggle input:focus-visible + span { outline: 2px solid var(--brand-ink); outline-offset: 2px; }
 .stc { display: flex; flex-direction: column; gap: 6px; font-size: 13px; min-width: 0; }
 .tdot { width: 6px; height: 6px; margin-left: 4px; vertical-align: top; }
 .sys { align-items: start; }

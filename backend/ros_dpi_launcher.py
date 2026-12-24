@@ -18,6 +18,10 @@ def main():
         if not os.path.exists(saved):
             # 零配置起步：默认 SQLite；想用 MySQL 设 DATABASE_URL 或删掉这个默认走安装向导
             os.environ["DATABASE_URL"] = f"sqlite:///{os.path.join(data_dir, 'rosdpi.db')}"
+    if getattr(sys, "frozen", False):
+        from app import __version__, updateguard
+        if updateguard.on_start(__version__):
+            sys.exit(1)   # 已换回旧版本，由 systemd 重新拉起
     port = int(os.environ.get("HTTP_PORT") or 8080)
     import uvicorn
     uvicorn.run("app.main:app", host=os.environ.get("HOST", "0.0.0.0"), port=port,

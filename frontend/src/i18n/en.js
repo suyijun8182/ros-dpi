@@ -228,6 +228,8 @@ export default {
     title: 'Version update', current: 'Current v{v}', available: 'New version v{v} available', uptodate: 'Up to date',
     btn: 'Update now', running: 'Updating, the service will restart itself…', done: 'Updated', confirm: 'Download the new version and restart the service automatically?',
     docker: 'For Docker deployments run docker compose pull && docker compose up -d on the server',
+    auto: 'Automatic updates', autoHint: 'Checks daily between 4:00 and 4:30 ({tz}). A new version is installed once it has been out for 24 hours, then the service restarts and collection pauses briefly. If the new version repeatedly fails to start, the old one is restored. Results are in the operation log.',
+    rolledBack: 'did not start properly after the update, so the current version was restored. It will not be installed automatically again',
   },
   sources: {
     title: 'External sources', hint: 'Optional. Connect a side-router proxy (sing-box) or LAN DNS (MosDNS) for much better identification; fill in your own addresses',
@@ -316,7 +318,7 @@ export default {
     op: {
       info: 'Sign-ins, setting and rule changes, log exports and similar actions. Passwords and secrets are never recorded.', action: 'Action', detail: 'Details', ok: 'OK', fail: 'Failed',
       actions: { login: 'Sign in', setup_admin: 'Create admin', change_password: 'Change password', settings: 'Change settings', rule_add: 'Add recognition rule',
-        import_requests: 'Import request logs',
+        import_requests: 'Import request logs', self_update: 'Update program version',
         rule_delete: 'Delete recognition rule', library_update: 'Update library', rename_host: 'Rename host', name_set: 'Set name', name_delete: 'Delete name',
         export_logs: 'Export access log', audit_rule_add: 'Add audit rule', audit_rule_edit: 'Edit audit rule', audit_rule_delete: 'Delete audit rule',
         notify_channels: 'Change channels', report_settings: 'Change report push', person_add: 'Add person', person_edit: 'Edit person', person_delete: 'Delete person', person_bind: 'Assign device', dept_add: 'Add group', dept_edit: 'Edit group', dept_delete: 'Delete group', host_dtype: 'Set device type', analysis_settings: 'Change analysis settings', compliance: 'Change logging & retention', control_script: 'Generate control commands', user_add: 'Add user', user_edit: 'Edit user', user_delete: 'Delete user' },
