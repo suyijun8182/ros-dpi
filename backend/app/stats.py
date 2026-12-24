@@ -3,7 +3,7 @@ import ipaddress
 import time
 from collections import defaultdict
 
-from sqlalchemy import distinct, func, or_, select
+from sqlalchemy import distinct, func, literal_column, or_, select
 
 from app import hostnames, timeutil
 from app.classify import GENERIC_APPS, UNIDENTIFIED_CATEGORIES
@@ -178,8 +178,9 @@ def trend_groups(db, gran: str, start, end, host=None, app=None, max_series=7) -
     q = _where(select(t.ts, t.app, func.sum(t.up) + func.sum(t.down)), t, start, end, host, app)         .group_by(t.ts, t.app)
     per: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
     tot: dict[str, int] = defaultdict(int)
+    group_of: dict[str, str] = {}
     for ts, a, b in db.execute(q):
-        g = app_meta(a)["group"]
+        g = group_of.get(a) or group_of.setdefault(a, app_meta(a)["group"])
         per[g][int(ts)] += int(b)
         tot[g] += int(b)
     buckets = _buckets(gran, start, end)
@@ -329,31 +330,46 @@ def base_domain(name: str) -> str:
     return ".".join(p[-n:])
 
 
+FULL_SCAN_SECONDS = 14 * 86400
+
+
+def _domain_range(db, start, end) -> list:
+    """HostDomainDay 的时间条件。这张表只留一个月，查大半个月时 SQLite 走索引要逐行跳着读，比顺序扫整张表慢几倍；
+    列名前加 + 让它不用索引（MySQL 按主键聚簇存放，没有这个问题）"""
+    t = HostDomainDay
+    if end - start < FULL_SCAN_SECONDS or db.get_bind().dialect.name != "sqlite":
+        return [t.ts >= start, t.ts < end]
+    ts, site = literal_column("+host_domain_day.ts"), literal_column("+host_domain_day.site")
+    return [ts >= start, ts < end, site == site_of(db)]
+
+
 def destinations(db, start, end, q: str = "", merge: bool = False, kind: str = "all", limit: int = 300) -> list[dict]:
     """访问目标排行：按流量排序的远端域名 / IP，附带主要应用和访问的终端数。merge=True 时按主域名合并。
     聚合在 SQL 侧完成，只把排到前面的目标拿回内存；目标是域名还是 IP 在内存里判断，多取 5 倍候选保证够筛。"""
     t = HostDomainDay
     col = func.coalesce(t.base, t.domain) if merge else t.domain
     total = func.sum(t.bytes)
+    rng = _domain_range(db, start, end)
+    full = len(rng) == 3
+    opts = {"all_sites": True} if full else {}   # 站点条件已经在 rng 里
     sel = select(col.label("dest"), total.label("b"), func.count(distinct(t.host)).label("h")) \
-        .where(t.ts >= start, t.ts < end)
+        .where(*rng)
     s = q.strip().lower()
     if s:
         like = f"%{s}%"
         sel = sel.where(or_(t.domain.like(like), t.base.like(like)))
     sel = sel.group_by(col).order_by(total.desc()).limit(limit * 5)
-    rows = [r for r in db.execute(sel).all()
+    rows = [r for r in db.execute(sel, execution_options=opts).all()
             if kind == "all" or (is_ip(r.dest) if kind == "ip" else not is_ip(r.dest))][:limit]
     if not rows:
         return []
     dests = [r.dest for r in rows]
-    where = (col.in_(dests), t.ts >= start, t.ts < end)
     apps: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     names: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for dest, app, b in db.execute(select(col, t.app, total).where(*where).group_by(col, t.app)):
-        apps[dest][app] = int(b)
-    for dest, dom, b in db.execute(select(col, t.domain, total).where(*where).group_by(col, t.domain)):
-        names[dest][dom] = int(b)
+    for dest, dom, app, b in db.execute(select(col, t.domain, t.app, total).where(col.in_(dests), *rng)
+                                        .group_by(col, t.domain, t.app), execution_options=opts):
+        apps[dest][app] += int(b)
+        names[dest][dom] += int(b)
     out = []
     for r in rows:
         a = apps[r.dest]

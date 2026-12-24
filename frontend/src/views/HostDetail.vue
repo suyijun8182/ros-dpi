@@ -119,7 +119,7 @@ import ControlModal from '../components/ControlModal.vue'
 import Icon from '../components/Icon.vue'
 import { L, loadScene, scene } from '../scenario.js'
 import Timeline from '../components/Timeline.vue'
-import http, { enc, isAdmin } from '../api.js'
+import http, { enc, isAdmin, getFresh } from '../api.js'
 import Composition from '../components/Composition.vue'
 import RangeTabs from '../components/RangeTabs.vue'
 import Stat from '../components/Stat.vue'
@@ -175,14 +175,15 @@ watch(() => props.hostKey, () => {
 })
 const { loading, error } = usePoll(async () => {
   const key = props.hostKey
-  const r = await http.get(`/hosts/${enc(key)}/detail`, { params: { range: ui.range } })
-  if (key !== props.hostKey) return   // 上一台终端的迟到响应
-  const first = !d.value
-  d.value = r
-  if (first) {
-    alias.value = d.value.alias || ''
-    by.value = d.value.alias_by || defBy.value
-  }
+  await getFresh(`/hosts/${enc(key)}/detail`, { range: ui.range }, r => {
+    if (key !== props.hostKey) return   // 上一台终端的迟到响应
+    const first = !d.value
+    d.value = r
+    if (first) {
+      alias.value = d.value.alias || ''
+      by.value = d.value.alias_by || defBy.value
+    }
+  })
 }, 30000, () => [ui.range, props.hostKey])
 
 // 今日/本周/本月 已有固定卡片，只有选其他范围时才多显示一张

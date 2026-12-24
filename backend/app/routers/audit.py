@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app import compliance, database, hostnames, oplog, people, stats, timeutil
+from app import compliance, database, hostnames, oplog, people, respcache, stats, timeutil
 from app import notify
 from app.audit import auditor, report, report_text
 from app.database import get_db
@@ -36,10 +36,12 @@ def _search_hosts(db, s: str) -> list[str]:
             if any(s in v.lower() for v in (hostnames.resolve(names, h.mac, h.ip)[0] or h.alias, h.hostname) if v)]
 
 
-def _log_query(db, start, end, host, q, app, group, person=None, dept=None, site=None):
+def _log_query(db, start, end, host, q, app, group, person=None, dept=None, site=None, carry=True):
+    """carry：包含区间开始前就开始、延续到区间里的访问"""
     t = AccessLog
     from app.engine import VISIT_MAX_SPAN
-    stmt = select(t).where(t.ts_start < end, t.ts_start >= start - VISIT_MAX_SPAN, t.ts_end >= start)
+    stmt = select(t).where(t.ts_start < end, *([t.ts_start >= start - VISIT_MAX_SPAN, t.ts_end >= start] if carry
+                                               else [t.ts_start >= start]))
     hosts = people.scope_hosts(person, dept, host, site=site) if site else people.scope_hosts(person, dept, host)
     if hosts is not None:
         stmt = stmt.where(t.host.in_(hosts))
@@ -71,6 +73,19 @@ def _row(r, meta):
             "conns": r.conns, "up": r.up, "down": r.down, "source": r.source, "app": stats.app_meta(r.app)}
 
 
+COUNT_CAP = 100_000
+
+
+def _log_count(db, s, e, *cond) -> int:
+    """条数，数到 COUNT_CAP 为止（一个月几百万条，数完要几十秒）。区间内开始的那部分不看 ts_end，只读索引就能数"""
+    def count(stmt):
+        return db.scalar(select(func.count()).select_from(
+            stmt.with_only_columns(AccessLog.id).limit(COUNT_CAP + 1).subquery())) or 0
+    site = site_of(db)
+    early = _log_query(db, s, s, *cond, site=site)   # ts_start < s 且 ts_end >= s
+    return count(_log_query(db, s, e, *cond, site=site, carry=False)) + count(early)
+
+
 @router.get("/logs")
 def logs(range: str = Query("today", pattern=RANGES), start: int | None = None, end: int | None = None,
          host: str | None = None, q: str = "", app: str | None = None, group: str | None = None,
@@ -79,10 +94,11 @@ def logs(range: str = Query("today", pattern=RANGES), start: int | None = None, 
     """访问日志（按开始时间倒序，分页）"""
     s, e = _bounds(range, start, end)
     stmt = _log_query(db, s, e, host, q, app, group, person, dept, site=site_of(db))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    total = respcache.get(("logs", site_of(db), s, e // 60, host, q, app, group, person, dept),
+                          lambda: _log_count(db, s, e, host, q, app, group, person, dept), 60)
     rows = db.scalars(stmt.order_by(AccessLog.ts_start.desc()).offset((page - 1) * size).limit(size)).all()
     meta = stats.host_meta(db, {r.host for r in rows})
-    return {"total": total, "page": page, "size": size, "rows": [_row(r, meta) for r in rows]}
+    return {"total": min(total, COUNT_CAP), "more": total > COUNT_CAP, "page": page, "size": size, "rows": [_row(r, meta) for r in rows]}
 
 
 def _csv_names(db, keys):
@@ -162,13 +178,19 @@ def logs_csv(request: Request, range: str = Query("today", pattern=RANGES), star
 @router.get("/timeline")
 def timeline(host: str | None = None, person: int | None = None, day: str | None = None, db: Session = Depends(get_db)):
     """终端（或一个人的所有设备）某一天的上网时间线：每个应用的访问时段，以及合并后的在线时段"""
+    return respcache.cached_json(("timeline", site_of(db), host, person, day or timeutil.day_bucket(time.time())),
+                                 lambda: _timeline(host, person, day, db), 60)
+
+
+def _timeline(host, person, day, db):
     hosts = people.scope_hosts(person, None, host, site=site_of(db)) or ["-"]
     tz = timeutil.tz()
     d = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=tz) if day else datetime.now(tz)
     d0 = int(d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
     d1 = timeutil.day_bucket(d0 + 86400 + 3600)
     from app.engine import VISIT_MAX_SPAN
-    rows = db.scalars(select(AccessLog).where(AccessLog.host.in_(hosts), AccessLog.ts_start < d1,
+    t = AccessLog   # 只取用到的列，不建 ORM 对象：一天几万条时快一倍以上
+    rows = db.execute(select(t.app, t.dest, t.ts_start, t.ts_end, t.up, t.down).where(AccessLog.host.in_(hosts), AccessLog.ts_start < d1,
                                               AccessLog.ts_start >= d0 - VISIT_MAX_SPAN, AccessLog.ts_end >= d0)
                       .order_by(AccessLog.ts_start)).all()
     per: dict[str, dict] = {}

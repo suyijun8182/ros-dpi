@@ -146,7 +146,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import http, { enc, isAdmin } from '../api.js'
+import http, { enc, isAdmin, getFresh } from '../api.js'
 import Icon from '../components/Icon.vue'
 import { duration, exportCsv } from '../csv.js'
 import { ago, appName, bytes, catColor, rate } from '../format.js'
@@ -164,8 +164,7 @@ const q = ref('')
 const sort = ref({ key: 'today', desc: true })
 const now = ref(Date.now() / 1000)
 const { loading, error, reload: refresh } = usePoll(async () => {
-  rows.value = await http.get('/hosts')
-  now.value = Date.now() / 1000
+  await getFresh('/hosts', undefined, r => { rows.value = r; now.value = Date.now() / 1000 })
 }, 30000)
 
 const counts = computed(() => ({

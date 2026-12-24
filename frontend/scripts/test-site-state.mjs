@@ -17,6 +17,7 @@ const route = reactive({ name: 'hosts', meta: {}, fullPath: '/' })
 const dashboardTitle = ref('')
 const env = {
   reactive, ref, shallowRef: vue.shallowRef, computed: vue.computed, watch: vue.watch,
+  getFresh: async (url, params, apply) => apply(await http.get(url, { params })),
   auth, siteState, http, dashboardTitle, document: {}, useRoute: () => route, defineEmits: () => () => {},
   useRouter: () => ({}), useI18n: () => ({}), defineProps: () => ({ pages: [] }),
   onMounted() {}, onBeforeUnmount() {}, ui: { range: 'today' },

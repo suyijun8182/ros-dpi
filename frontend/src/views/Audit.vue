@@ -261,7 +261,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import http, { enc, isAdmin } from '../api.js'
+import http, { enc, isAdmin, getFresh } from '../api.js'
 import AccessLog from '../components/AccessLog.vue'
 import NotifyChannels from '../components/NotifyChannels.vue'
 import { L, loadScene, scene } from '../scenario.js'
@@ -319,11 +319,14 @@ const setTab = k => router.replace({ query: k === 'logs' ? {} : { tab: k } })
 const err = ref('')
 
 const sum = ref(null)
-const loadSum = async () => { try { sum.value = await http.get('/audit/summary') } catch (e) { /* 顶部计数而已 */ } }
+const loadSum = async () => { try { await getFresh('/audit/summary', undefined, r => { sum.value = r }) } catch (e) { /* 顶部计数而已 */ } }
 
 // ---------- 事件 ----------
 const ev = ref(null)
-async function loadEv() { ev.value = await http.get('/audit/events', { params: { range: ui.range, size: 200 } }) }
+async function loadEv() {
+  const { range } = ui
+  await getFresh('/audit/events', { range, size: 200 }, r => { if (range === ui.range) ev.value = r })
+}
 
 // ---------- 规则 ----------
 const rules = ref([])

@@ -1,4 +1,5 @@
 import asyncio
+import mimetypes
 import os
 import tracemalloc
 from contextlib import asynccontextmanager, nullcontext
@@ -10,6 +11,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 
 from app import __version__, database, integrations, ros_poller
 from app.asn import asndb
@@ -18,6 +20,7 @@ from app.config import get_settings
 from app.engine import engine
 from app.memory import MemoryProfile, heavy_job_lock, measure_job, reclaim_after
 from app.models import Setting
+from app.respcache import ClearCacheOnWrite
 from app.sites import registry
 from app import audit  # noqa: F401  挂上审计（engine.audit）
 from app.routers import admin, auth, diag, setup, stats
@@ -316,6 +319,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="ROS-DPI", version=__version__, lifespan=lifespan)
+app.add_middleware(ClearCacheOnWrite)
 
 
 @app.exception_handler(Exception)
@@ -335,15 +339,35 @@ def health():
     return {"ok": True, "version": __version__}
 
 
+REVALIDATE = {"Cache-Control": "no-cache"}   # 每次向服务器确认有没有新版本，升级后不用强制刷新
+
+
+class Assets(StaticFiles):
+    """构建产物：文件名带内容哈希，内容变了名字就变，浏览器可以一直缓存。
+    构建时另存了一份 .gz（见 vite.config.js），支持压缩的浏览器直接发它，不占运行时 CPU"""
+
+    async def get_response(self, path, scope):
+        gz = None
+        if "gzip" in Headers(scope=scope).get("accept-encoding", "") and "range" not in Headers(scope=scope):
+            full, st = self.lookup_path(path + ".gz")
+            if st:
+                gz = FileResponse(full, stat_result=st, media_type=mimetypes.guess_type(path)[0],
+                                  headers={"Content-Encoding": "gzip"})
+        r = gz or await super().get_response(path, scope)
+        r.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        r.headers["Vary"] = "Accept-Encoding"
+        return r
+
+
 if os.path.isdir(FRONTEND_DIR):
-    app.mount("/assets", StaticFiles(directory=os.path.join(FRONTEND_DIR, "assets")), name="assets")
+    app.mount("/assets", Assets(directory=os.path.join(FRONTEND_DIR, "assets")), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
         root = os.path.realpath(FRONTEND_DIR)
         f = os.path.realpath(os.path.join(root, path))
         if path and f.startswith(root + os.sep) and os.path.isfile(f):
-            return FileResponse(f)
+            return FileResponse(f, headers=REVALIDATE)
         if path.startswith("api/"):
             return JSONResponse(status_code=404, content={"detail": "Not Found"})
-        return FileResponse(os.path.join(FRONTEND_DIR, "index.html"))
+        return FileResponse(os.path.join(FRONTEND_DIR, "index.html"), headers=REVALIDATE)

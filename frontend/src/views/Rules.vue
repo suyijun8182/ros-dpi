@@ -187,7 +187,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import http, { isAdmin } from '../api.js'
+import http, { isAdmin, getFresh } from '../api.js'
 import AccuracyPanel from '../components/AccuracyPanel.vue'
 import BarList from '../components/BarList.vue'
 import CapturePanel from '../components/CapturePanel.vue'
@@ -245,7 +245,7 @@ const tiers = computed(() => {
 const lib = ref(null)
 const updating = ref(false)
 const day = s => (s ? s.slice(0, 10) : '')
-async function loadLib() { try { lib.value = await http.get('/library') } catch (e) { /* 面板不显示 */ } }
+async function loadLib() { try { await getFresh('/library', undefined, r => { lib.value = r }) } catch (e) { /* 面板不显示 */ } }
 async function updateNow() {
   updating.value = true
   try { lib.value = await http.post('/library/update', null, { timeout: 180000 }); await load() } catch (e) { formErr.value = e.message } finally { updating.value = false }
@@ -262,7 +262,7 @@ async function setAuto(box) {
 async function load() {
   formErr.value = ''
   try {
-    ;[meta.value, rules.value] = await Promise.all([http.get('/meta'), http.get('/rules')])
+    await Promise.all([getFresh('/meta', undefined, r => { meta.value = r }), getFresh('/rules', undefined, r => { rules.value = r })])
   } catch (e) { formErr.value = e.message; return }
   // 下拉框默认选中第一个应用，避免“添加”按钮莫名其妙地灰着
   if (!f.app_id) {
@@ -271,14 +271,16 @@ async function load() {
   }
 }
 async function loadUnknown() {
-  try { unknown.value = await http.get('/rules/unknown-domains', { params: { range: unknownRange() } }) }
+  const range = unknownRange()
+  try { await getFresh('/rules/unknown-domains', { range }, r => { if (range === unknownRange()) { unknown.value = r; unknownReady.value = true } }) }
   catch (e) { formErr.value = e.message }
   finally { unknownReady.value = true }
 }
 // ---------- 未匹配流量诊断 ----------
 const unm = ref(null)
 async function loadUnm() {
-  try { unm.value = await http.get('/rules/unmatched', { params: { range: unknownRange() } }) }
+  const range = unknownRange()
+  try { await getFresh('/rules/unmatched', { range }, r => { if (range === unknownRange()) unm.value = r }) }
   catch (e) { /* 诊断加载失败不阻塞页面 */ }
 }
 const io = r => ({ value: r.total, up: r.up, down: r.down })

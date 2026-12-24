@@ -334,7 +334,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import http, { auth, isAdmin, setAuth } from '../api.js'
+import http, { auth, isAdmin, setAuth, getFresh } from '../api.js'
 import { copyText } from '../clipboard.js'
 import RouterOsCard from '../components/RouterOsCard.vue'
 import UsersPanel from '../components/UsersPanel.vue'
@@ -400,7 +400,7 @@ const badge = computed(() => ({
 async function loadSys() {
   sysErr.value = ''
   try {
-    sys.value = await http.get('/system')
+    await getFresh('/system', undefined, r => { sys.value = r })
     // 接入向导的 HOST_IP：多站点时用站点登记的“平台地址（从该站点看）”；
     // 其次用 RouterOS 上已经在正常工作的 DNS 镜像规则的目标地址
     const tgt = sys.value.ros_check && sys.value.ros_check.target

@@ -33,13 +33,14 @@ _APPID_RE = re.compile(r"^[a-z0-9_]{1,48}$")
 
 @router.get("/meta")
 def meta():
+    from app.respcache import json_response
     c = engine.classifier
-    return {
+    return json_response({
         "groups": [{"id": k, **v} for k, v in c.groups.items()],
         "categories": [{"id": k, **v} for k, v in c.categories.items()],
         "apps": sorted(({"id": a.id, "name": a.name, "name_en": a.name_en, "category": a.category,
                          "custom": a.custom} for a in c.apps.values()), key=lambda a: a["id"]),
-    }
+    })
 
 
 # ---------- 自定义识别规则 ----------

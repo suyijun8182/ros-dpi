@@ -4,7 +4,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from app import database, oplog, reclass
+from app import database, oplog, reclass, respcache
 
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rule-reclass")
 _lock = threading.Lock()
@@ -42,6 +42,7 @@ def queue(items, user: str):
             except Exception:
                 logging.exception("Could not record rule reclassification failure")
         finally:
+            respcache.clear()   # 历史分类变了，页面上的统计要重新算
             with _lock:
                 if job == _latest:
                     _state.update(status="error" if error is not None else "done", finished=time.time(),

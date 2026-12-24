@@ -12,6 +12,7 @@ function read(k) {
 }
 
 export function setAuth(token, username, role) {
+  forgetSnaps()
   if (!token || username !== auth.username) resetSites()
   auth.token = token || ''
   auth.username = username || ''
@@ -36,7 +37,10 @@ http.interceptors.request.use(cfg => {
   return cfg
 })
 
-http.interceptors.response.use(r => r.data, err => {
+http.interceptors.response.use(r => {
+  if (r.config.method !== 'get') forgetSnaps()
+  return r.data
+}, err => {
   if (err.response?.status === 503 && !err.config.url.startsWith('/setup/')) {
     setupState.configured = false
     router.push({ name: 'setup' })
@@ -50,6 +54,32 @@ http.interceptors.response.use(r => r.data, err => {
   err.message = (Array.isArray(d) ? d.map(x => `${x.loc?.[x.loc.length - 1] ?? ''}: ${x.msg}`).join('; ') : d) || err.message
   return Promise.reject(err)
 })
+
+// 看过的数据先直接显示、同时在后台取新的：换页、来回切换时间范围时不用对着空白页等。
+// 只放在内存里（刷新页面就没了）；改过任何东西就全部作废，免得闪出旧内容
+const snaps = new Map()
+const SNAP_MS = 10 * 60 * 1000
+const SNAP_MAX = 40
+let snapGen = 0
+export function forgetSnaps() {
+  snapGen++
+  snaps.clear()
+}
+
+/** apply(数据) 可能调用两次：先是上次的数据（有的话），再是新取到的 */
+export async function getFresh(url, params, apply) {
+  const key = JSON.stringify([auth.username, siteState.current, url, params])
+  const old = snaps.get(key)
+  if (old && Date.now() - old.at < SNAP_MS) apply(old.data)
+  const gen = snapGen
+  const data = await http.get(url, { params })
+  if (gen === snapGen) {
+    snaps.delete(key)
+    snaps.set(key, { data, at: Date.now() })
+    if (snaps.size > SNAP_MAX) snaps.delete(snaps.keys().next().value)
+  }
+  apply(data)
+}
 
 // 安装向导状态：数据库是否已配置（未配置时所有页面都先进入 /setup）
 export const setupState = reactive({ checked: false, configured: true, present: true })

@@ -218,7 +218,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import http, { enc, isAdmin } from '../api.js'
+import http, { enc, isAdmin, getFresh } from '../api.js'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import RangeTabs from '../components/RangeTabs.vue'
@@ -242,7 +242,7 @@ const dept = ref(0)
 const q = ref('')
 const unLimit = ref(50)
 async function load() {
-  try { d.value = await http.get('/people', { params: { range: ui.range } }); syncScene(d.value.scenario); err.value = '' } catch (e) { err.value = e.message }
+  try { const range = ui.range; await getFresh('/people', { range }, r => { if (range === ui.range) { d.value = r; syncScene(r.scenario) } }); err.value = '' } catch (e) { err.value = e.message }
   const want = +route.query.edit
   if (want && d.value && isAdmin.value && !form.value) {
     const p = d.value.people.find(x => x.id === want)
@@ -352,7 +352,7 @@ async function delDept(g) {
 // ---------- 洞察 ----------
 const ins = ref(null)
 async function loadIns() {
-  try { ins.value = await http.get('/insights'); syncScene(ins.value.scenario) } catch (e) { err.value = e.message }
+  try { await getFresh('/insights', undefined, r => { ins.value = r; syncScene(r.scenario) }) } catch (e) { err.value = e.message }
 }
 const TAG_IDS = { enterprise: ['job', 'stock_work', 'game_work', 'video_work', 'shop_work', 'late_night'],
   home: ['adult', 'screen_over', 'game_over', 'short_video_over', 'late_night', 'study_leisure'] }

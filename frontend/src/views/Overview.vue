@@ -160,7 +160,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import http, { enc, isAdmin } from '../api.js'
+import { enc, isAdmin, getFresh } from '../api.js'
 import { gaugeOption, onlineOption } from '../charts.js'
 import BarList from '../components/BarList.vue'
 import Chart from '../components/Chart.vue'
@@ -176,7 +176,7 @@ import { ui } from '../state.js'
 const { t, locale } = useI18n()
 const d = ref(null)
 const showHealth = ref(false)
-const { loading, error } = usePoll(async () => { d.value = await http.get('/overview', { params: { range: ui.range } }) },
+const { loading, error } = usePoll(() => getFresh('/overview', { range: ui.range }, r => { d.value = r }),
   30000, () => ui.range)
 
 const useWan = computed(() => d.value.router.enabled && d.value.router.ok)

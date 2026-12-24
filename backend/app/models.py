@@ -210,7 +210,9 @@ class AccessLog(Base):
     down = Column(BigInteger, nullable=False, default=0)
     source = Column(String(8))                   # 域名来源：proxy / conn / pair / ip / none
     site = _site_col()
-    __table_args__ = (Index("ix_alog_site_ts", "site", "ts_start"), Index("ix_alog_host_ts", "host", "ts_start"), Index("ix_alog_ts", "ts_start"),
+    __table_args__ = (Index("ix_alog_site_ts", "site", "ts_start"), Index("ix_alog_ts", "ts_start"),
+                      # 按终端查：站点放在最前面，SQLite 才不会误选 ix_alog_site_ts 去翻全站日志；带上 ts_end、app 后算时长不用回表
+                      Index("ix_alog_visit", "site", "host", "ts_start", "ts_end", "app"),
                       Index("ix_alog_app_ts", "app", "ts_start"), Index("ix_alog_dest", "dest"))
 
 

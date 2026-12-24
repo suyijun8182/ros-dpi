@@ -187,7 +187,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import http, { enc } from '../api.js'
+import http, { enc, getFresh } from '../api.js'
 import Icon from '../components/Icon.vue'
 import RangeTabs from '../components/RangeTabs.vue'
 import RequestLogs from '../components/RequestLogs.vue'
@@ -221,7 +221,8 @@ let timer = null
 let qTimer = null
 async function loadLive() {
   try {
-    live.value = await http.get('/sessions', { params: { q: liveQ.value.trim() || undefined, limit: limit.value } })
+    const q = liveQ.value.trim() || undefined
+    await getFresh('/sessions', { q, limit: limit.value }, r => { if (q === (liveQ.value.trim() || undefined)) live.value = r })
     err.value = ''
   } catch (e) { err.value = e.message }
 }
@@ -251,10 +252,13 @@ const merge = ref(true)
 const kind = ref('all')
 const open = ref('')
 const who = ref(null)
+let destSeq = 0
 async function loadDest() {
   open.value = ''
   try {
-    dest.value = await http.get('/destinations', { params: { range: ui.range, q: destQ.value.trim() || undefined, merge: merge.value, kind: kind.value } })
+    const my = ++destSeq
+    await getFresh('/destinations', { range: ui.range, q: destQ.value.trim() || undefined, merge: merge.value, kind: kind.value },
+      r => { if (my === destSeq) dest.value = r })
     err.value = ''
   } catch (e) { err.value = e.message }
 }

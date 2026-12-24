@@ -6,11 +6,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import health, hostnames, oplog, stats, timeutil
+from app.respcache import cached_json
 from app.asn import asndb
 from app.database import get_db
 from app.engine import engine
 from app.models import DomainGeo, Host, HostName
 from app.security import current_user
+from app.scoping import site_of
 from app.sitectx import SiteCtx, site_ctx
 
 # 多站点（0.7.0）：每个接口都按 ?site= 选站点（site_ctx），查询自动按站点过滤；实时状态取 ctx.engine / ctx.poller
@@ -23,6 +25,14 @@ def _bounds(rng: str):
     return timeutil.range_bounds(rng)
 
 
+LIVE_TTL = 25   # 秒；页面每 30 秒刷新，缓存不能跨过一次刷新
+
+
+def _cached(db, name: str, rng: str, build, *args, max_ttl: float = LIVE_TTL):
+    """key 带上区间的起点：过了零点自动换新"""
+    return cached_json((site_of(db), name, rng, _bounds(rng)[0], *args), build, max_ttl)
+
+
 def _trend_gran(rng: str) -> str:
     return "hour" if rng in ("today", "yesterday") else "day"
 
@@ -30,6 +40,10 @@ def _trend_gran(rng: str) -> str:
 @router.get("/overview")
 def overview(range: str = Query("today", pattern=RANGES), db: Session = Depends(get_db),
              ctx: SiteCtx = Depends(site_ctx)):
+    return _cached(db, "overview", range, lambda: _overview(range, db, ctx))
+
+
+def _overview(range, db, ctx):
     poller = ctx.poller
     start, end = _bounds(range)
     apps = stats.top_apps(db, start, end)
@@ -72,6 +86,10 @@ def trend(range: str = Query("today", pattern=RANGES), gran: str = Query(None, p
 
 @router.get("/hosts")
 def hosts(db: Session = Depends(get_db)):
+    return _cached(db, "hosts", "today", lambda: _hosts(db))
+
+
+def _hosts(db):
     rows = stats.all_hosts(db)
     top = stats.top_app_per_host(db, *_bounds("today"))
     for r in rows:
@@ -82,6 +100,10 @@ def hosts(db: Session = Depends(get_db)):
 @router.get("/hosts/{key:path}/detail")
 def host_detail(key: str, range: str = Query("today", pattern=RANGES), db: Session = Depends(get_db),
                 ctx: SiteCtx = Depends(site_ctx)):
+    return _cached(db, "host", range, lambda: _host_detail(key, range, db, ctx), key)
+
+
+def _host_detail(key, range, db, ctx):
     start, end = _bounds(range)
     poller = ctx.poller
     meta = stats.host_meta(db, [key])[key]
@@ -226,6 +248,10 @@ def apps(range: str = Query("today", pattern=RANGES), db: Session = Depends(get_
 
 @router.get("/apps/{app_id}/detail")
 def app_detail(app_id: str, range: str = Query("today", pattern=RANGES), db: Session = Depends(get_db)):
+    return _cached(db, "app", range, lambda: _app_detail(app_id, range, db), app_id)
+
+
+def _app_detail(app_id, range, db):
     start, end = _bounds(range)
     return {
         **stats.app_meta(app_id),
@@ -276,6 +302,11 @@ def destinations(range: str = Query("today", pattern=RANGES), q: str = "", merge
                  kind: str = Query("all", pattern="^(all|domain|ip)$"), db: Session = Depends(get_db),
                  ctx: SiteCtx = Depends(site_ctx)):
     """访问目标排行（远端域名 / IP）"""
+    return _cached(db, "destinations", range, lambda: _destinations(range, q, merge, kind, db, ctx),
+                   q.strip().lower(), merge, kind, max_ttl=300)
+
+
+def _destinations(range, q, merge, kind, db, ctx):
     start, end = _bounds(range)
     rows = stats.destinations(db, start, end, q, merge, kind)
     idx = ctx.engine.dns.name_index()

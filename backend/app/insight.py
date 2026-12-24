@@ -8,7 +8,7 @@ from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import timeutil
 from app.engine import engine
@@ -161,15 +161,18 @@ def windows(start: int, end: int, cfg: dict) -> tuple[list, list, list]:
 
 
 def load_rows(db, hosts: list[str] | None, start: int, end: int) -> list[tuple]:
+    """[(host, app, 开始, 结束, None)]。analyze 里每次访问至少算 60 秒，同一分钟内开始的访问必然相连，
+    先在数据库里并成一条，时长结果不变，而访问很多的终端能少取几十倍的行"""
     t = AccessLog
     from app.engine import VISIT_MAX_SPAN
-    q = select(t.host, t.app, t.ts_start, t.ts_end, t.dest).where(t.ts_start < end, t.ts_start >= start - VISIT_MAX_SPAN,
+    q = select(t.host, t.app, func.min(t.ts_start), func.max(t.ts_start), func.max(t.ts_end)).where(t.ts_start < end, t.ts_start >= start - VISIT_MAX_SPAN,
                                                                   t.ts_end >= start)
     if hosts is not None:
         if not hosts:
             return []
         q = q.where(t.host.in_(hosts))
-    return db.execute(q).all()
+    q = q.group_by(t.host, t.app, t.ts_start // 60)
+    return [(h, a, int(s0), max(int(e), int(s1) + 60), None) for h, a, s0, s1, e in db.execute(q)]
 
 
 def load_rows_multi(db, hosts: list[str] | None, ranges: list[tuple[int, int]]) -> list[tuple]:
@@ -286,11 +289,16 @@ def _app(a: str) -> dict:
     return stats.app_meta(a)
 
 
+def _end_key(end: int):
+    """截止到现在的区间不带具体时刻，否则每过一分钟 key 就变，2 分钟的缓存用不上"""
+    return None if end >= time.time() - 5 else end // 60
+
+
 def analyze_hosts(db, hosts: list[str], start: int, end: int, cfg: dict | None = None) -> dict:
     """带缓存（2 分钟）的 analyze"""
     cfg = cfg or get_config(db)
     from app.scoping import site_of
-    key = (site_of(db), tuple(sorted(hosts)), start // 60, end // 60, json.dumps(cfg, sort_keys=True))
+    key = (site_of(db), tuple(sorted(hosts)), start // 60, _end_key(end), json.dumps(cfg, sort_keys=True))
     hit = _cache.get(key)
     if hit and time.time() - hit[0] < CACHE_SECONDS:
         return hit[1]
@@ -307,7 +315,7 @@ def analyze_many(db, groups: dict, start: int, end: int, cfg: dict | None = None
     cfg = cfg or get_config(db)
     hosts = sorted({h for hs in groups.values() for h in hs})
     from app.scoping import site_of
-    key = ("many", site_of(db), tuple((k, tuple(sorted(v))) for k, v in sorted(groups.items())), start // 60, end // 60,
+    key = ("many", site_of(db), tuple((k, tuple(sorted(v))) for k, v in sorted(groups.items())), start // 60, _end_key(end),
            json.dumps(cfg, sort_keys=True))
     hit = _cache.get(key)
     if hit and time.time() - hit[0] < CACHE_SECONDS:

@@ -45,7 +45,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import http, { enc } from '../api.js'
+import { enc, getFresh } from '../api.js'
 import RangeTabs from '../components/RangeTabs.vue'
 import Stat from '../components/Stat.vue'
 import TrafficPanel from '../components/TrafficPanel.vue'
@@ -57,7 +57,8 @@ const props = defineProps({ id: String })
 const { t } = useI18n()
 const d = ref(null)
 const { loading, error } = usePoll(async () => {
-  d.value = await http.get(`/apps/${enc(props.id)}/detail`, { params: { range: ui.range } })
+  const id = props.id
+  await getFresh(`/apps/${enc(id)}/detail`, { range: ui.range }, r => { if (id === props.id) d.value = r })
 }, 60000, () => [ui.range, props.id])
 const gran = computed(() => (['today', 'yesterday'].includes(ui.range) ? 'hour' : 'day'))
 </script>

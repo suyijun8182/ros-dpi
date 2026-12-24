@@ -71,7 +71,7 @@
 import { computed, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import http, { enc } from '../api.js'
+import { enc, getFresh } from '../api.js'
 import Treemap from '../components/Treemap.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
@@ -95,8 +95,10 @@ const every = ref(10)      // 刷新间隔（秒）；按应用拆分的速率�
 const paused = ref(false)
 const meta = ref({ groups: [], categories: [] })
 const { loading, error, reload } = usePoll(async () => {
-  if (!meta.value.groups.length) meta.value = await http.get('/meta')
-  d.value = await http.get('/apps', { params: { range: ui.range } })
+  await Promise.all([
+    meta.value.groups.length ? null : getFresh('/meta', undefined, r => { meta.value = r }),
+    getFresh('/apps', { range: ui.range }, r => { d.value = r }),
+  ])
 }, 0, () => ui.range)
 let timer = null
 watchEffect(onCleanup => {

@@ -108,7 +108,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import http, { enc, isAdmin } from '../api.js'
+import http, { enc, isAdmin, getFresh } from '../api.js'
 import AccessLog from '../components/AccessLog.vue'
 import Treemap from '../components/Treemap.vue'
 import ControlModal from '../components/ControlModal.vue'
@@ -138,8 +138,12 @@ const limit = computed(() => (d.value && d.value.scenario === 'home' ? d.value.c
 
 async function load() {
   try {
-    d.value = await http.get(`/people/${props.id}/detail`, { params: { range: ui.range } })
-    syncScene(d.value.scenario)
+    const { id } = props, { range } = ui
+    await getFresh(`/people/${id}/detail`, { range }, r => {
+      if (id !== props.id || range !== ui.range) return
+      d.value = r
+      syncScene(r.scenario)
+    })
     err.value = ''
   } catch (e) { err.value = e.message }
 }

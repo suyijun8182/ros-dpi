@@ -47,7 +47,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import http, { isAdmin } from '../api.js'
+import { isAdmin, getFresh } from '../api.js'
 import SiteDiagnostics from '../components/SiteDiagnostics.vue'
 import { appName, bytes, groupColor, rate } from '../format.js'
 import { usePoll } from '../poll.js'
@@ -56,7 +56,7 @@ import { LEVEL_TEXT, siteLevel } from '../site.js'
 const { t } = useI18n()
 const rows = ref([])
 
-const { loading, error } = usePoll(async () => { rows.value = (await http.get('/sites/overview')).sites }, 10000)
+const { loading, error } = usePoll(() => getFresh('/sites/overview', undefined, r => { rows.value = r.sites }), 10000)
 
 </script>
 

@@ -166,6 +166,10 @@ def _create_and_migrate():
     add_missing_columns()
 
 
+# 被新索引取代、不再使用的旧索引
+OBSOLETE_INDEXES = {"access_log": ("ix_alog_host_ts",)}   # 0.8.14 → ix_alog_visit
+
+
 def add_missing_columns():
     """升级时补上新版本新增的列（create_all 只建新表，不改已有的表）。新增列一律可为空，不需要回填。
     同时把代码里加宽过的列在存量库上加宽（0.6.8：access_log.remote 45→255；只加宽不缩窄，SQLite 不校验长度跳过）。"""
@@ -193,8 +197,12 @@ def add_missing_columns():
             have_idx = {i["name"] for i in insp.get_indexes(table.name)}
             for idx in table.indexes:
                 if idx.name and idx.name not in have_idx:
+                    print(f"[db] 正在为 {table.name} 建索引 {idx.name}，数据多时要几分钟，请不要中断", flush=True)
                     idx.create(conn)
                     print(f"[db] 已为 {table.name} 添加索引 {idx.name}", flush=True)
+            for name in OBSOLETE_INDEXES.get(table.name, ()):
+                if name in have_idx:
+                    conn.exec_driver_sql(f"DROP INDEX `{name}`" + (f" ON `{table.name}`" if insp.dialect.name == "mysql" else ""))
 
 
 def add_ready_hook(fn):

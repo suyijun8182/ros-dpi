@@ -13,7 +13,7 @@
         <option v-for="p in scene.people" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>
       <span class="sp" />
-      <span class="faint small" v-if="d">{{ t('audit.log.count', { n: d.total.toLocaleString() }) }}</span>
+      <span class="faint small" v-if="d">{{ t('audit.log.count', { n: d.total.toLocaleString() + (d.more ? '+' : '') }) }}</span>
       <button class="btn sm" @click="exportCsv" :disabled="!d || !d.total || exporting"><Icon name="download" :size="15" />{{ t('common.export') }}</button>
     </div>
     <div class="err fe" v-if="exportErr" role="alert">{{ exportErr }}</div>
@@ -54,7 +54,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import http, { enc } from '../api.js'
+import http, { enc, getFresh } from '../api.js'
 import { downloadBlob, duration } from '../csv.js'
 import { appName, bytes, catColor, groupName } from '../format.js'
 import { ui } from '../state.js'
@@ -99,10 +99,11 @@ async function load(p = page.value) {
   loading.value = true
   err.value = ''
   try {
-    const result = await http.get('/audit/logs', { params: { ...params(), page: p, size: 50 } })
-    if (my !== seq) return
-    d.value = result
-    page.value = p
+    await getFresh('/audit/logs', { ...params(), page: p, size: 50 }, r => {
+      if (my !== seq) return
+      d.value = r
+      page.value = p
+    })
   } catch (e) {
     if (my !== seq) return
     err.value = `${t('common.loadFail')}: ${e.message}`
