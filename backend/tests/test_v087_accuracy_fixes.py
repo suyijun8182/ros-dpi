@@ -205,6 +205,7 @@ def test_singbox_baseline_and_recovery(monkeypatch):
 
 @pytest.fixture
 def sources(isolated, monkeypatch):
+    integrations._poll_ssl_context()   # 首次载入系统证书在 Windows 上要几秒，先建好，别算进轮询的等待时间
     registry.load()
     pollers = dict(zip(("singbox", "mosdns", "adguard", "localdns"), integrations._make()))
     for key, poller in pollers.items():
