@@ -73,7 +73,6 @@ export function levelSum(rows) {
 .rk { width: 36px; padding-right: 0; }
 .dpi td.num { white-space: nowrap; }
 .sh { color: var(--faint); font-size: 12px; }
-.th-b { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
 .arr { font-size: 9px; color: var(--line-strong); }
 .arr.on { color: var(--brand-ink); }
 .lk { background: none; border: 0; padding: 0; font: inherit; color: var(--brand-ink); cursor: pointer; }

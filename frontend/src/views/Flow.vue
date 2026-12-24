@@ -96,7 +96,7 @@
         <table class="tbl">
           <thead><tr>
             <th class="rk m-hide">#</th><th>{{ t('flow.dest') }}</th><th class="m-hide">{{ t('flow.country') }}</th><th class="m-hide">{{ t('flow.mainApp') }}</th><th class="r">{{ t('flow.bytes') }}</th>
-            <th class="r m-hide">{{ t('common.share') }}</th><th class="r">{{ t('common.hosts') }}</th><th class="m-hide" />
+            <th class="r m-hide">{{ t('common.share') }}</th><th class="r">{{ t('common.hosts') }}</th><th />
           </tr></thead>
           <tbody>
             <template v-for="(r, i) in destRows" :key="r.dest">
@@ -113,11 +113,11 @@
                 <td class="r share m-hide"><span class="num muted">{{ pct(r.bytes / (dest.range_total.total || 1)) }}</span>
                   <span class="bar"><i :style="{ width: (r.bytes / (dest.rows[0].bytes || 1) * 100) + '%' }" /></span></td>
                 <td class="r num">{{ r.hosts }}</td>
-                <td class="r m-hide"><Icon name="chevron" :size="16" class="chev" :class="{ open: open === r.dest }" /></td>
+                <td class="r"><button type="button" class="th-b" :aria-expanded="open === r.dest" :aria-label="t('flow.whoVisits', { dest: r.dest })" @click.stop="toggle(r)"><Icon name="chevron" :size="16" class="chev" :class="{ open: open === r.dest }" /></button></td>
               </tr>
               <!-- 展开：访问这个目标的终端 -->
               <tr v-if="open === r.dest" class="sub">
-                <td />
+                <td class="m-hide" />
                 <td colspan="7">
                   <div v-if="!who" class="muted small">{{ t('common.loading') }}</div>
                   <ul v-else class="who">
@@ -368,5 +368,5 @@ tr.sub td { background: var(--sunk); white-space: normal; }
 .grp td { background: var(--sunk); }
 .node { padding-left: 28px !important; }
 .ap { margin-right: 10px; }
-@media (max-width: 640px) { .search { width: 100%; } .node { padding-left: 14px !important; } }
+@media (max-width: 640px) { .search { width: 100%; } .rm { max-width: 46vw; } .rm .dn { white-space: normal; overflow-wrap: anywhere; } .node { padding-left: 14px !important; } }
 </style>

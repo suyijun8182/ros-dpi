@@ -76,7 +76,7 @@
               <thead><tr><th>{{ t('apps.app') }}</th><th class="m-hide">{{ t('common.category') }}</th><th class="r">{{ t('common.down') }}</th><th class="r m-hide">{{ t('common.up') }}</th><th class="r">{{ t('common.share') }}</th></tr></thead>
               <tbody>
                 <tr v-for="a in appsShown" :key="a.id" class="link" @click="$router.push(`/apps/${enc(a.id)}`)">
-                  <td>{{ appName(a) }}</td>
+                  <td><router-link :to="`/apps/${enc(a.id)}`" class="row-a" @click.stop>{{ appName(a) }}</router-link></td>
                   <td class="m-hide"><span class="tag"><span class="chip" :style="{ background: catColor(a.category) }" />{{ catName(a) }}</span></td>
                   <td class="r num">{{ bytes(a.down) }}</td>
                   <td class="r num m-hide">{{ bytes(a.up) }}</td>

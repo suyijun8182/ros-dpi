@@ -10,9 +10,16 @@ const apiState = computed(() => {
   if (!props.site.ros_last_poll) return 'pending'
   return props.site.ros_ok ? 'connected' : 'failed'
 })
+const API_LEVEL = { connected: 'on', failed: 'bad' }
 function packetState(packet) {
   if (!packet.last_seen) return 'waiting'
   return packet.recent ? 'receiving' : 'quiet'
+}
+// IPFIX 是流量统计的来源，没收到就要提醒；TZSP 是可选的，从没收到过只算没配置
+function packetLevel(kind) {
+  const state = packetState(props.site[kind])
+  if (state === 'receiving') return kind === 'ipfix' && !props.site.receiving ? 'warn' : 'on'
+  return state === 'waiting' && kind === 'tzsp' ? '' : 'warn'
 }
 </script>
 
@@ -21,16 +28,16 @@ function packetState(packet) {
     <div>
       <dt>RouterOS API</dt>
       <dd>
-        <strong>{{ t('sites.diag.' + apiState) }}</strong>
+        <strong><span class="dot" :class="API_LEVEL[apiState]" />{{ t('sites.diag.' + apiState) }}</strong>
         <small v-if="site.ros_last_success" :title="datetime(site.ros_last_success)">
           {{ t('sites.diag.lastSuccess', { time: ago(site.ros_last_success) }) }}
         </small>
       </dd>
     </div>
     <div v-for="kind in ['ipfix', 'tzsp']" :key="kind">
-      <dt>{{ kind.toUpperCase() }}</dt>
+      <dt>{{ t('sites.diag.' + kind) }}</dt>
       <dd>
-        <strong>{{ t('sites.diag.' + packetState(site[kind])) }}</strong>
+        <strong><span class="dot" :class="packetLevel(kind)" />{{ t('sites.diag.' + packetState(site[kind])) }}</strong>
         <small v-if="site[kind].last_seen" :title="datetime(site[kind].last_seen)">
           {{ ago(site[kind].last_seen) }}<template v-if="site[kind].source_ip"> · {{ site[kind].source_ip }}</template>
         </small>
@@ -46,5 +53,6 @@ function packetState(packet) {
 .diagnostics dt, .diagnostics small { color: var(--muted); }
 .diagnostics dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .diagnostics strong { font-weight: 600; }
+.diagnostics .dot { margin-right: 6px; }
 .diagnostics small { position: relative; display: block; }
 </style>

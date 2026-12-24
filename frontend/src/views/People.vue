@@ -35,7 +35,7 @@
               <th class="r m-hide">{{ t('people.online') }}</th><th class="m-hide">{{ L('leisureShare') }}</th><th>{{ t('people.tags') }}</th><th v-if="isAdmin" /></tr></thead>
             <tbody>
               <tr v-for="p in shown" :key="p.id" class="link" @click="$router.push(`/people/${p.id}`)">
-                <td><span class="nm"><span class="dot" :class="{ on: p.online }" /><b>{{ p.name }}</b></span>
+                <td><span class="nm"><span class="dot" :class="{ on: p.online }" /><router-link :to="`/people/${p.id}`" class="row-a" @click.stop><b>{{ p.name }}</b></router-link></span>
                   <span v-if="p.dept" class="pill grey dp">{{ p.dept }}</span><span v-else class="pill warn dp">{{ L('noDept') }}</span>
                   <div class="faint small m-only">{{ t('people.nDevices', { n: p.devices.length }) }} · {{ hours(p.online_seconds) }}</div></td>
                 <td class="m-hide"><span v-for="h in p.devices" :key="h.key" class="dv" :class="{ on: h.online }" :title="`${h.name} ${h.ip || ''}`">
@@ -110,7 +110,7 @@
               <th class="r m-hide">{{ t('people.night') }}</th></tr></thead>
             <tbody>
               <tr v-for="s in rank" :key="s.id" class="link" @click="$router.push(`/people/${s.id}`)">
-                <td><b>{{ s.name }}</b><span v-if="s.dept" class="pill grey dp">{{ s.dept }}</span></td>
+                <td><router-link :to="`/people/${s.id}`" class="row-a" @click.stop><b>{{ s.name }}</b></router-link><span v-if="s.dept" class="pill grey dp">{{ s.dept }}</span></td>
                 <td class="r num">{{ hours(s.online) }}</td>
                 <td class="r num m-hide">{{ hours(s.work_online) }}</td>
                 <td class="eff"><template v-if="s.work_online"><span class="bar"><i :style="{ width: pctN(s.leisure_work / s.work_online) + '%' }" :class="{ hi: s.leisure_work / s.work_online > .3 }" /></span>

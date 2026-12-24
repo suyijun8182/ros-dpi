@@ -23,23 +23,23 @@
         <table class="tbl">
           <thead>
             <tr>
-              <th class="sort" @click="sortBy('name')">{{ t('common.name') }} {{ arrow('name') }}</th>
-              <th class="sort m-hide" @click="sortBy('ip')">{{ t('hosts.ip') }} {{ arrow('ip') }}</th>
+              <th class="sort" :aria-sort="ariaSort('name')"><button type="button" class="th-b" @click="sortBy('name')">{{ t('common.name') }} {{ arrow('name') }}</button></th>
+              <th class="sort m-hide" :aria-sort="ariaSort('ip')"><button type="button" class="th-b" @click="sortBy('ip')">{{ t('hosts.ip') }} {{ arrow('ip') }}</button></th>
               <th class="m-hide">{{ t('hosts.mac') }}</th>
-              <th class="r sort m-hide" @click="sortBy('uptime')" v-if="tab === 'online'">{{ t('hosts.uptime') }} {{ arrow('uptime') }}</th>
-              <th class="r sort m-hide" @click="sortBy('conns')" :title="t('hosts.connsHint')">{{ t('hosts.conns') }} {{ arrow('conns') }}</th>
-              <th class="r sort" @click="sortBy('rate')">{{ t('common.rate') }} {{ arrow('rate') }}</th>
-              <th class="r sort" @click="sortBy('today')">{{ t('range.today') }} {{ arrow('today') }}</th>
-              <th class="r sort m-hide" @click="sortBy('week')">{{ t('range.week') }} {{ arrow('week') }}</th>
-              <th class="r sort m-hide" @click="sortBy('month')">{{ t('range.month') }} {{ arrow('month') }}</th>
+              <th class="r sort m-hide" :aria-sort="ariaSort('uptime')" v-if="tab === 'online'"><button type="button" class="th-b" @click="sortBy('uptime')">{{ t('hosts.uptime') }} {{ arrow('uptime') }}</button></th>
+              <th class="r sort m-hide" :aria-sort="ariaSort('conns')" :title="t('hosts.connsHint')"><button type="button" class="th-b" @click="sortBy('conns')">{{ t('hosts.conns') }} {{ arrow('conns') }}</button></th>
+              <th class="r sort" :aria-sort="ariaSort('rate')"><button type="button" class="th-b" @click="sortBy('rate')">{{ t('common.rate') }} {{ arrow('rate') }}</button></th>
+              <th class="r sort" :aria-sort="ariaSort('today')"><button type="button" class="th-b" @click="sortBy('today')">{{ t('range.today') }} {{ arrow('today') }}</button></th>
+              <th class="r sort m-hide" :aria-sort="ariaSort('week')"><button type="button" class="th-b" @click="sortBy('week')">{{ t('range.week') }} {{ arrow('week') }}</button></th>
+              <th class="r sort m-hide" :aria-sort="ariaSort('month')"><button type="button" class="th-b" @click="sortBy('month')">{{ t('range.month') }} {{ arrow('month') }}</button></th>
               <th class="m-hide">{{ t('hosts.topApp') }}</th>
-              <th class="sort m-hide" @click="sortBy('last')" v-if="tab === 'all'">{{ t('hosts.lastSeen') }} {{ arrow('last') }}</th>
+              <th class="sort m-hide" :aria-sort="ariaSort('last')" v-if="tab === 'all'"><button type="button" class="th-b" @click="sortBy('last')">{{ t('hosts.lastSeen') }} {{ arrow('last') }}</button></th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="h in shown" :key="h.key" class="link" @click="$router.push(`/hosts/${enc(h.key)}`)">
               <td><span class="nm"><span class="dot" :class="{ on: h.online }" />
-                <span class="dev" :title="t('dev.' + (h.dtype || 'unknown')) + (h.vendor ? ' · ' + h.vendor : '')"><Icon :name="'dev-' + (h.dtype || 'unknown')" :size="16" /></span>{{ h.name }}
+                <span class="dev" :title="t('dev.' + (h.dtype || 'unknown')) + (h.vendor ? ' · ' + h.vendor : '')"><Icon :name="'dev-' + (h.dtype || 'unknown')" :size="16" /></span><router-link :to="`/hosts/${enc(h.key)}`" class="row-a" @click.stop>{{ h.name }}</router-link>
                 <router-link v-if="h.person" :to="`/people/${h.person.id}`" class="pill per" @click.stop>{{ h.person.name }}</router-link>
                 <span v-if="h.alias_by" class="pill grey by" :title="t('hosts.byHint.' + h.alias_by)">{{ h.alias_by.toUpperCase() }}</span>
                 <span class="faint hn m-hide" v-if="h.alias && h.hostname && h.hostname !== h.alias">{{ h.hostname }}</span>
@@ -83,7 +83,7 @@
             <th>{{ t('hosts.leaseStatus') }}</th><th class="m-hide">{{ t('hosts.expires') }}</th><th class="m-hide">{{ t('hosts.server') }}</th></tr></thead>
           <tbody>
             <tr v-for="l in leasesShown" :key="l.mac + l.address" :class="{ link: l.host_key }" @click="l.host_key && $router.push(`/hosts/${enc(l.host_key)}`)">
-              <td>{{ l.alias || l.comment || l.host_name || '-' }}
+              <td><router-link v-if="l.host_key" :to="`/hosts/${enc(l.host_key)}`" class="row-a" @click.stop>{{ l.alias || l.comment || l.host_name || l.address }}</router-link><template v-else>{{ l.alias || l.comment || l.host_name || '-' }}</template>
                 <span class="faint hn" v-if="(l.alias || l.comment) && l.host_name && l.host_name !== (l.alias || l.comment)">{{ l.host_name }}</span>
                 <div class="m-only faint addr small">{{ l.mac }}</div></td>
               <td class="addr">{{ l.address }}</td>
@@ -192,6 +192,7 @@ const shown = computed(() => {
 function sortBy(k) {
   sort.value = { key: k, desc: sort.value.key === k ? !sort.value.desc : k !== 'name' && k !== 'ip' }
 }
+const ariaSort = k => (sort.value.key === k ? (sort.value.desc ? 'descending' : 'ascending') : 'none')
 const arrow = k => (sort.value.key === k ? (sort.value.desc ? '↓' : '↑') : '')
 
 function exportHosts() {

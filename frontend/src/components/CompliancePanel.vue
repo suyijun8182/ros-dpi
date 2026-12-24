@@ -74,6 +74,7 @@ const { t } = useI18n()
 const lim = k => c.value.retention_limits[k]
 const inRange = k => { const v = c.value.retention[k]; return Number.isInteger(v) && v >= lim(k)[0] && v <= lim(k)[1] }
 const c = ref(null)
+let savedRet = {}   // 已生效的保留天数，用来判断哪几项被调低
 const err = reactive({ syslog: '', retention: '' })   // 错误显示在各自的卡片里
 const saved = ref('')
 const msg = ref('')
@@ -81,15 +82,20 @@ const msgOk = ref(false)
 const loadErr = ref('')
 async function load() {
   loadErr.value = ''
-  try { c.value = await http.get('/compliance') } catch (e) { loadErr.value = e.message }
+  try { c.value = await http.get('/compliance'); savedRet = { ...c.value.retention } } catch (e) { loadErr.value = e.message }
 }
 async function save(k) {
   err[k] = ''
+  if (k === 'retention') {
+    const lower = KEYS.filter(x => c.value.retention[x] < savedRet[x])
+    if (lower.length && !confirm(t('cp.lowerConfirm') + '\n\n'
+      + lower.map(x => `${t('cp.r.' + x)}: ${savedRet[x]} → ${c.value.retention[x]} ${t('cp.days')}`).join('\n'))) return
+  }
   try {
     const r = await http.put('/compliance', { [k]: c.value[k] })
     c.value[k] = r[k]   // 只更新这张卡，另一张卡没保存的内容不动
     c.value.usage = r.usage
-    if (k === 'retention') emit('retention', r.retention)
+    if (k === 'retention') { savedRet = { ...r.retention }; emit('retention', r.retention) }
     saved.value = k
     setTimeout(() => (saved.value = ''), 1500)
   } catch (e) { err[k] = e.message }

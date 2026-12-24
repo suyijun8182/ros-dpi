@@ -17,7 +17,7 @@
         <div class="chips" v-if="appQ.trim()">
           <button v-for="a in appChoices" :key="a.id" type="button" class="chip-b" :class="{ on: f.apps.includes(a.id) }" @click="toggle(f.apps, a.id)">{{ appName(a) }}</button>
         </div>
-        <div class="chips" v-if="f.apps.length"><span v-for="id in f.apps" :key="id" class="chip-b on" @click="toggle(f.apps, id)">{{ appName(appMap[id] || { name: id }) }} ✕</span></div>
+        <div class="chips" v-if="f.apps.length"><button v-for="id in f.apps" :key="id" type="button" class="chip-b on" :aria-label="t('common.delete') + ' ' + appName(appMap[id] || { name: id })" @click="toggle(f.apps, id)">{{ appName(appMap[id] || { name: id }) }} ✕</button></div>
         <label class="chk"><input type="checkbox" v-model="f.block_quic" /> {{ t('ctl.quic') }}</label>
       </template>
       <template v-if="f.action === 'limit'">

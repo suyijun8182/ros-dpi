@@ -13,7 +13,7 @@
         <tbody>
           <tr v-for="s in list" :key="s.slug" :class="{ off: !s.enabled }">
             <td><b>{{ s.name }}</b> <span class="faint small slug">{{ s.slug }}</span></td>
-            <td><span class="pill" :class="stateCls(s)">{{ stateText(s) }}</span></td>
+            <td><span class="pill" :class="siteLevel(s)">{{ stateText(s) }}</span></td>
             <td class="num small">{{ s.sources.join(', ') || '-' }}</td>
             <td class="m-hide num small muted">{{ s.platform_addr || '-' }}</td>
             <td class="r nowrap">
@@ -108,7 +108,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import http from '../api.js'
 import { ago } from '../format.js'
-import { loadSites, pickSite } from '../site.js'
+import { LEVEL_TEXT, siteLevel, loadSites, pickSite } from '../site.js'
 import Modal from './Modal.vue'
 
 const emit = defineEmits(['changed'])
@@ -145,14 +145,7 @@ function dedupe(rows) {
 // 登记源 IP 时可以点选的地址：没对上站点的来源优先，其次各站点最近实际收到数据的来源
 const candidates = computed(() => dedupe([...unknown.value.map(u => ({ ...u, site: '' })), ...seen.value]))
 
-function stateCls(s) {
-  if (!s.enabled) return 'grey'
-  if (s.ros_enabled && !s.ros_ok && s.ros_last_poll) return 'bad'
-  return s.receiving ? 'ok' : 'warn'
-}
-function stateText(s) {
-  return t('sites.state.' + ({ grey: 'off', bad: 'rosDown', warn: 'noFlow', ok: 'ok' })[stateCls(s)])
-}
+const stateText = s => t('sites.state.' + LEVEL_TEXT[siteLevel(s)])
 const split = text => (text || '').split(/[\s,，]+/).map(x => x.trim()).filter(Boolean)
 function addIp(obj, key, ip) {
   const cur = split(obj[key])

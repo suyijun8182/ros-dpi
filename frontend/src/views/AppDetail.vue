@@ -24,7 +24,7 @@
             <tbody>
               <tr v-for="(h, i) in d.hosts" :key="h.key" class="link" @click="$router.push(`/hosts/${enc(h.key)}`)">
                 <td class="rk num faint m-hide">{{ i + 1 }}</td>
-                <td><span class="nm"><span class="dot" :class="{ on: h.online }" />{{ h.name }}</span></td>
+                <td><span class="nm"><span class="dot" :class="{ on: h.online }" /><router-link :to="`/hosts/${enc(h.key)}`" class="row-a" @click.stop>{{ h.name }}</router-link></span></td>
                 <td class="addr m-hide">{{ h.ip }}</td>
                 <td class="r num m-hide">{{ bytes(h.down) }}</td>
                 <td class="r num m-hide">{{ bytes(h.up) }}</td>

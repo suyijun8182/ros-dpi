@@ -294,6 +294,10 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .tbl tbody tr:last-child td { border-bottom: 0; }
 .tbl tbody tr:hover { background: var(--sunk); }
 .tbl tr.link { cursor: pointer; color: inherit; }
+/* 整行可点的表格：名称是真正的链接，键盘 Tab 能走到；表头排序、展开用按钮 */
+.row-a { color: inherit; }
+.row-a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.th-b { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
 .tbl-wrap { overflow-x: auto; }
 .tbl td .num, .tbl td.num { font-size: 14.5px; }
 .tbl td:first-child, .tbl th:first-child { padding-left: 18px; }

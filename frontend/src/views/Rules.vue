@@ -1,13 +1,114 @@
 <template>
   <div>
     <div class="page-h"><h1>{{ t('rules.title') }}</h1><span class="lead">{{ t('rules.libCount', { n: meta.apps.length.toLocaleString() }) }}</span></div>
+    <!-- 子标签：未识别域名（最常用，默认）/ 自定义规则 / 识别库 / 诊断与校验 -->
+    <div class="seg tabs" role="tablist">
+      <button v-for="k in TABS" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="setTab(k)">
+        {{ t('rules.tabs.' + k) }}<span v-if="k === 'custom' && rules.length" class="num faint cnt">{{ rules.length }}</span></button>
+    </div>
+    <p v-if="flash" class="flash small" role="status"><span class="pill ok">{{ t('common.saved') }}</span> {{ flash }}</p>
+    <div class="err top" v-if="formErr" role="alert">{{ formErr }}</div>
+
+    <!-- 未识别域名 Top（debug26）：归类 / 忽略都在弹窗里完成，可多选批量处理 -->
+    <div class="panel" id="unknown" v-if="tab === 'unknown'">
+      <div class="panel-h">{{ t('rules.unknown') }}<span class="sp" /><RangeTabs :list="['today', 'week', 'month']" fallback="week" /></div>
+      <div class="panel-b steps">
+        <p class="muted hint">{{ t('rules.unknownHint') }}</p>
+        <ol v-if="isAdmin" class="small muted">
+          <li v-for="i in 3" :key="i">{{ t('rules.unknownStep' + i) }}</li>
+        </ol>
+        <div v-if="isAdmin && picked.length" class="bulk">
+          <span class="small">{{ t('rules.cm.selected', { n: picked.length }) }}</span>
+          <button class="btn sm primary" @click="openCm('classify', picked)">{{ t('rules.cm.bulkClassify') }}</button>
+          <button class="btn sm" @click="openCm('ignore', picked)">{{ t('rules.cm.bulkIgnore') }}</button>
+          <button class="btn sm ghost" @click="sel = {}">{{ t('common.cancel') }}</button>
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th v-if="isAdmin" class="ck"><input type="checkbox" :checked="allPicked" @change="pickAll($event.target.checked)"
+                                                           :aria-label="t('rules.cm.pickAll')" /></th>
+            <th>{{ t('hosts.domain') }}</th><th class="r">{{ t('rules.bytes') }}</th><th class="r m-hide">{{ t('common.hosts') }}</th><th v-if="isAdmin" /></tr></thead>
+          <tbody>
+            <tr v-for="u in unknown" :key="u.domain">
+              <td v-if="isAdmin" class="ck"><input type="checkbox" v-model="sel[u.domain]" :aria-label="u.domain" /></td>
+              <td class="addr ud">{{ u.domain }}</td>
+              <td class="r num">{{ bytes(u.bytes) }}</td>
+              <td class="r num m-hide">{{ u.hosts }}</td>
+              <td v-if="isAdmin" class="r acts">
+                <button class="btn sm primary" @click="openCm('classify', [u])">{{ t('rules.classify') }}</button>
+                <button class="btn sm ghost" @click="openCm('ignore', [u])">{{ t('rules.cm.ignore') }}</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="!unknown.length" class="empty">{{ unknownReady ? t('common.empty') : t('common.loading') }}</div>
+      </div>
+      <details v-if="ignoredList.length" class="panel-b ign">
+        <summary class="small">{{ t('rules.cm.ignoredTitle', { n: ignoredList.length }) }}</summary>
+        <p class="faint small">{{ t('rules.cm.ignoredHint') }}</p>
+        <div v-for="x in ignoredList" :key="x.pattern" class="ig">
+          <span class="addr">{{ x.pattern }}</span><span class="faint small">{{ datetime(x.created) }}</span><span class="sp" />
+          <button v-if="isAdmin" class="btn sm" @click="unignore(x.pattern)">{{ t('rules.cm.unignore') }}</button>
+        </div>
+      </details>
+    </div>
+    <div class="grid g2-wide" v-if="tab === 'custom'">
+      <div class="panel" v-if="isAdmin">
+        <div class="panel-h"><h2>{{ t('rules.addTitle') }}</h2></div>
+        <div class="panel-b intro"><div class="info-bar"><span class="ic">i</span><div><b>{{ t('rules.title') }}</b><span>{{ t('rules.intro') }}</span></div></div></div>
+        <form class="panel-b form" @submit.prevent="add">
+          <label v-if="siteState.multi">{{ t('rules.siteScope') }}
+            <select class="input" v-model="f.site">
+              <option :value="null">{{ t('rules.globalScope') }}</option>
+              <option v-for="s in siteState.list" :key="s.slug" :value="s.slug">{{ s.name }}</option>
+            </select>
+          </label>
+          <div class="seg">
+            <button type="button" v-for="k in ['domain', 'cidr', 'port']" :key="k" :class="{ on: f.kind === k }" @click="f.kind = k">{{ t('rules.kinds.' + k) }}</button>
+          </div>
+          <input class="input" v-model="f.pattern" :placeholder="t('rules.patternHint.' + f.kind)" />
+          <div class="seg">
+            <button type="button" :class="{ on: !newApp }" @click="newApp = false">{{ t('rules.existingApp') }}</button>
+            <button type="button" :class="{ on: newApp }" @click="newApp = true">{{ t('rules.newApp') }}</button>
+          </div>
+          <select v-if="!newApp" class="input" v-model="f.app_id">
+            <optgroup v-for="c in meta.categories" :key="c.id" :label="catLabel(c)">
+              <option v-for="a in meta.apps.filter(x => x.category === c.id)" :key="a.id" :value="a.id">{{ appName(a) }}</option>
+            </optgroup>
+          </select>
+          <template v-else>
+            <input class="input" v-model.trim="newId" :placeholder="t('rules.appId')" :aria-label="t('rules.appId')" />
+            <div class="err small" v-if="idTaken" role="alert">{{ t('rules.appIdTaken', { app: appName(idTaken) }) }}</div>
+            <input class="input" v-model.trim="f.app_name" :placeholder="t('rules.appName')" :aria-label="t('rules.appName')" />
+            <select class="input" v-model="f.category">
+              <option v-for="c in meta.categories" :key="c.id" :value="c.id">{{ catLabel(c) }}</option>
+            </select>
+          </template>
+          <div><button class="btn primary" :disabled="!f.pattern || (newApp ? !newId || !f.app_name || !!idTaken : !f.app_id)">{{ t('common.add') }}</button></div>
+        </form>
+        <div class="panel-b test">
+          <input class="input" v-model="testDomain" :placeholder="t('rules.test')" @keyup.enter="test" />
+          <button class="btn" @click="test">{{ t('rules.test') }}</button>
+          <span v-if="testRes" class="muted">{{ testRes.app ? t('rules.testResult', { app: appName(testRes.app) }) : t('rules.testNone') }}</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-h"><h2>{{ t('rules.custom') }}</h2><span class="faint">{{ rules.length }}</span><span class="sp" />
+          <button class="btn sm" v-if="isAdmin" @click="reclassify" :disabled="reclassing" :title="t('rules.reclassifyHint')">
+            {{ reclassing ? t('rules.reclassifying') : t('rules.reclassify') }}</button>
+          <span v-if="reclassRes" class="muted small">{{ reclassRes }}</span></div>
+        <CustomRulesTable :rules="rules" :apps="meta.apps" :editable="isAdmin" @edit="openCm('edit', [], $event)" @delete="del" />
+      </div>
+    </div>
+
 
     <!-- 识别库：按识别层级分组（同一组内按优先级排列），前面一层认出来就不再往下查 -->
-    <div class="panel lib" v-if="lib">
+    <div class="panel lib" v-if="tab === 'lib' && lib">
       <div class="panel-h"><h2>{{ t('lib.title') }}</h2>
         <span class="faint small">{{ t('lib.total', { apps: lib.total_apps.toLocaleString(), domains: lib.total_domains.toLocaleString() }) }}</span>
         <span class="sp" />
-        <label class="chk" v-if="isAdmin"><input id="lib-auto" type="checkbox" :checked="lib.auto" @change="setAuto($event.target.checked)" /> {{ t('lib.auto') }}</label>
+        <label class="chk" v-if="isAdmin"><input id="lib-auto" type="checkbox" :checked="lib.auto" @change="setAuto($event.target)" /> {{ t('lib.auto') }}</label>
         <button class="btn sm" v-if="isAdmin" @click="updateNow" :disabled="updating"><Icon name="refresh" :size="15" />{{ updating ? t('lib.checking') : t('lib.checkNow') }}</button>
       </div>
       <div class="tbl-wrap">
@@ -55,107 +156,10 @@
       <p class="panel-b faint small note">{{ t('lib.note') }}</p>
     </div>
 
-    <div class="grid g2-wide">
-      <div class="panel" v-if="isAdmin">
-        <div class="panel-h"><h2>{{ t('rules.addTitle') }}</h2></div>
-        <div class="panel-b intro"><div class="info-bar"><span class="ic">i</span><div><b>{{ t('rules.title') }}</b><span>{{ t('rules.intro') }}</span></div></div></div>
-        <form class="panel-b form" @submit.prevent="add">
-          <label v-if="siteState.multi">{{ t('rules.siteScope') }}
-            <select class="input" v-model="f.site">
-              <option :value="null">{{ t('rules.globalScope') }}</option>
-              <option v-for="s in siteState.list" :key="s.slug" :value="s.slug">{{ s.name }}</option>
-            </select>
-          </label>
-          <div class="seg">
-            <button type="button" v-for="k in ['domain', 'cidr', 'port']" :key="k" :class="{ on: f.kind === k }" @click="f.kind = k">{{ t('rules.kinds.' + k) }}</button>
-          </div>
-          <input class="input" v-model="f.pattern" :placeholder="t('rules.patternHint.' + f.kind)" />
-          <div class="seg">
-            <button type="button" :class="{ on: !newApp }" @click="newApp = false">{{ t('rules.existingApp') }}</button>
-            <button type="button" :class="{ on: newApp }" @click="newApp = true">{{ t('rules.newApp') }}</button>
-          </div>
-          <select v-if="!newApp" class="input" v-model="f.app_id">
-            <optgroup v-for="c in meta.categories" :key="c.id" :label="catLabel(c)">
-              <option v-for="a in meta.apps.filter(x => x.category === c.id)" :key="a.id" :value="a.id">{{ appName(a) }}</option>
-            </optgroup>
-          </select>
-          <template v-else>
-            <input class="input" v-model.trim="newId" :placeholder="t('rules.appId')" :aria-label="t('rules.appId')" />
-            <div class="err small" v-if="idTaken" role="alert">{{ t('rules.appIdTaken', { app: appName(idTaken) }) }}</div>
-            <input class="input" v-model.trim="f.app_name" :placeholder="t('rules.appName')" :aria-label="t('rules.appName')" />
-            <select class="input" v-model="f.category">
-              <option v-for="c in meta.categories" :key="c.id" :value="c.id">{{ catLabel(c) }}</option>
-            </select>
-          </template>
-          <div class="err" v-if="formErr">{{ formErr }}</div>
-          <div><button class="btn primary" :disabled="!f.pattern || (newApp ? !newId || !f.app_name || !!idTaken : !f.app_id)">{{ t('common.add') }}</button></div>
-        </form>
-        <div class="panel-b test">
-          <input class="input" v-model="testDomain" :placeholder="t('rules.test')" @keyup.enter="test" />
-          <button class="btn" @click="test">{{ t('rules.test') }}</button>
-          <span v-if="testRes" class="muted">{{ testRes.app ? t('rules.testResult', { app: appName(testRes.app) }) : t('rules.testNone') }}</span>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-h"><h2>{{ t('rules.custom') }}</h2><span class="faint">{{ rules.length }}</span><span class="sp" />
-          <button class="btn sm" v-if="isAdmin" @click="reclassify" :disabled="reclassing" :title="t('rules.reclassifyHint')">
-            {{ reclassing ? t('rules.reclassifying') : t('rules.reclassify') }}</button>
-          <span v-if="reclassRes" class="muted small">{{ reclassRes }}</span></div>
-        <CustomRulesTable :rules="rules" :apps="meta.apps" :editable="isAdmin" @edit="openCm('edit', [], $event)" @delete="del" />
-      </div>
-    </div>
-
-    <!-- 未识别域名 Top（debug26）：归类 / 忽略都在弹窗里完成，可多选批量处理 -->
-    <div class="panel mt" id="unknown">
-      <div class="panel-h">{{ t('rules.unknown') }}<span class="sp" /><RangeTabs :list="['today', 'week', 'month']" /></div>
-      <div class="panel-b steps">
-        <p class="muted hint">{{ t('rules.unknownHint') }}</p>
-        <ol v-if="isAdmin" class="small muted">
-          <li v-for="i in 3" :key="i">{{ t('rules.unknownStep' + i) }}</li>
-        </ol>
-        <p v-if="flash" class="flash small"><span class="pill ok">{{ t('common.saved') }}</span> {{ flash }}</p>
-        <div v-if="isAdmin && picked.length" class="bulk">
-          <span class="small">{{ t('rules.cm.selected', { n: picked.length }) }}</span>
-          <button class="btn sm primary" @click="openCm('classify', picked)">{{ t('rules.cm.bulkClassify') }}</button>
-          <button class="btn sm" @click="openCm('ignore', picked)">{{ t('rules.cm.bulkIgnore') }}</button>
-          <button class="btn sm ghost" @click="sel = {}">{{ t('common.cancel') }}</button>
-        </div>
-      </div>
-      <div class="tbl-wrap">
-        <table class="tbl">
-          <thead><tr><th v-if="isAdmin" class="ck"><input type="checkbox" :checked="allPicked" @change="pickAll($event.target.checked)"
-                                                           :aria-label="t('rules.cm.pickAll')" /></th>
-            <th>{{ t('hosts.domain') }}</th><th class="r">{{ t('rules.bytes') }}</th><th class="r">{{ t('common.hosts') }}</th><th v-if="isAdmin" /></tr></thead>
-          <tbody>
-            <tr v-for="u in unknown" :key="u.domain">
-              <td v-if="isAdmin" class="ck"><input type="checkbox" v-model="sel[u.domain]" :aria-label="u.domain" /></td>
-              <td class="addr">{{ u.domain }}</td>
-              <td class="r num">{{ bytes(u.bytes) }}</td>
-              <td class="r num">{{ u.hosts }}</td>
-              <td v-if="isAdmin" class="r acts">
-                <button class="btn sm primary" @click="openCm('classify', [u])">{{ t('rules.classify') }}</button>
-                <button class="btn sm ghost" @click="openCm('ignore', [u])">{{ t('rules.cm.ignore') }}</button></td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-if="!unknown.length" class="empty">{{ t('common.empty') }}</div>
-      </div>
-      <details v-if="ignoredList.length" class="panel-b ign">
-        <summary class="small">{{ t('rules.cm.ignoredTitle', { n: ignoredList.length }) }}</summary>
-        <p class="faint small">{{ t('rules.cm.ignoredHint') }}</p>
-        <div v-for="x in ignoredList" :key="x.pattern" class="ig">
-          <span class="addr">{{ x.pattern }}</span><span class="faint small">{{ datetime(x.created) }}</span><span class="sp" />
-          <button v-if="isAdmin" class="btn sm" @click="unignore(x.pattern)">{{ t('rules.cm.unignore') }}</button>
-        </div>
-      </details>
-    </div>
-    <ClassifyModal :open="!!cm" :mode="cm ? cm.mode : 'classify'" :rows="cm ? cm.rows : []" :rule="cm && cm.rule" :meta="meta"
-                   @close="cm = null" @saved="onSaved" />
-
+    <template v-if="tab === 'diag'">
     <!-- 未匹配流量诊断（debug25）：没有任何域名的流量是哪类远端、哪个端口、哪台终端 -->
-    <div class="panel mt" v-if="unm">
-      <div class="panel-h">{{ t('rules.unm.title') }}<span class="sp" /><RangeTabs :list="['today', 'week', 'month']" /></div>
+    <div class="panel" v-if="unm">
+      <div class="panel-h">{{ t('rules.unm.title') }}<span class="sp" /><RangeTabs :list="['today', 'week', 'month']" fallback="week" /></div>
       <div class="panel-b">
         <p class="muted hint">{{ t('rules.unm.share', { b: bytes(unm.total), p: pct(Math.min(unm.total / Math.max(unm.range_total, 1), 1)) }) }}。{{ t('rules.unm.hint') }}</p>
         <p v-if="unm.nat" class="hint"><span class="pill warn">{{ t('check.natTitle') }}</span>
@@ -173,12 +177,16 @@
     <!-- 识别校验、抓包采样（0.6.29） -->
     <AccuracyPanel :meta="meta" />
     <CapturePanel v-if="isAdmin" />
+    </template>
+    <ClassifyModal :open="!!cm" :mode="cm ? cm.mode : 'classify'" :rows="cm ? cm.rows : []" :rule="cm && cm.rule" :meta="meta"
+                   @close="cm = null" @saved="onSaved" />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import http, { isAdmin } from '../api.js'
 import AccuracyPanel from '../components/AccuracyPanel.vue'
 import BarList from '../components/BarList.vue'
@@ -192,9 +200,19 @@ import { ui } from '../state.js'
 import { siteName, siteState } from '../site.js'
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const TABS = ['unknown', 'custom', 'lib', 'diag']
+const tab = computed(() => (TABS.includes(route.query.tab) ? route.query.tab : 'unknown'))
+function setTab(k) {
+  flash.value = ''
+  formErr.value = ''
+  router.replace({ query: { ...route.query, tab: k === 'unknown' ? undefined : k } })
+}
 const meta = ref({ groups: [], categories: [], apps: [] })
 const rules = ref([])
 const unknown = ref([])
+const unknownReady = ref(false)
 const newApp = ref(false)
 const f = reactive({ kind: 'domain', pattern: '', app_id: '', app_name: '', category: 'web', site: null })
 const formErr = ref('')
@@ -232,12 +250,13 @@ async function updateNow() {
   updating.value = true
   try { lib.value = await http.post('/library/update', null, { timeout: 180000 }); await load() } catch (e) { formErr.value = e.message } finally { updating.value = false }
 }
-async function setAuto(v) {
+async function setAuto(box) {
+  const v = box.checked
   formErr.value = ''
   try {
     await http.put('/settings', { rules_auto_update: v })
     lib.value.auto = v
-  } catch (e) { formErr.value = e.message }
+  } catch (e) { box.checked = lib.value.auto; formErr.value = e.message }
 }
 
 async function load() {
@@ -253,7 +272,8 @@ async function load() {
 }
 async function loadUnknown() {
   try { unknown.value = await http.get('/rules/unknown-domains', { params: { range: unknownRange() } }) }
-  catch (e) { /* 未识别域名列表加载失败不阻塞页面 */ }
+  catch (e) { formErr.value = e.message }
+  finally { unknownReady.value = true }
 }
 // ---------- 未匹配流量诊断 ----------
 const unm = ref(null)
@@ -272,8 +292,13 @@ const unmPorts = computed(() => (unm.value ? unm.value.ports : []).map(r => ({
 const unmHosts = computed(() => (unm.value ? unm.value.hosts : []).map(r => ({
   key: r.host.key, label: r.host.name, sub: r.host.ip, online: r.host.online, to: `/hosts/${encodeURIComponent(r.host.key)}`, ...io(r) })))
 
-onMounted(() => { load(); loadUnknown(); loadLib(); loadUnm(); loadIgnored() })
-watch(() => ui.range, () => { sel.value = {}; loadUnknown(); loadUnm() })
+onMounted(() => { load(); loadUnknown(); loadIgnored() })
+watch(() => ui.range, () => { sel.value = {}; loadUnknown() })
+// 识别库、诊断切到那一页才加载
+watch([tab, () => ui.range], ([k]) => {
+  if (k === 'lib' && !lib.value) loadLib()
+  if (k === 'diag') loadUnm()
+}, { immediate: true })
 
 // 下拉框里分类带上所属大类，例如"影音娱乐 · 短视频"
 const catLabel = c => `${groupName(meta.value.groups.find(g => g.id === c.group))} · ${catName(c)}`
@@ -375,13 +400,16 @@ async function reclassify() {
     // 数据多时要一两分钟（审计报告 P1-3：实测 80 秒），默认 20 秒超时会误报失败而后端其实还在跑
     const r = await http.post('/rules/reclassify', null, { timeout: 600000 })
     reclassRes.value = t('rules.reclassifyDone', { b: bytes(r.bytes_moved), s: r.seconds })
-  } catch (e) { reclassRes.value = e.message } finally { reclassing.value = false }
+  } catch (e) { formErr.value = e.message } finally { reclassing.value = false }
 }
 </script>
 
 <style scoped>
 .intro { padding-bottom: 0; }
-.lib { margin-bottom: 14px; }
+.tabs { margin-bottom: 14px; }
+.tabs button { font-size: 15px; padding: 8px 14px 11px; }
+.cnt { margin-left: 6px; font-size: 13px; }
+.err.top { margin-bottom: 10px; }
 .lib .chk { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; }
 .lib .wrap { white-space: normal; max-width: 340px; line-height: 1.5; }
 .lib .note { margin: 0; padding-top: 10px; }
@@ -391,7 +419,6 @@ async function reclassify() {
   background: var(--brand-ink); color: var(--panel); font: 600 12px/1 var(--cond); }
 .lib .parts { margin-top: 3px; color: var(--faint); }
 .lib td { vertical-align: top; }
-.mt { margin-top: 14px; }
 .unm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px; margin-top: 12px; }
 .unm .kh { margin: 6px 0 0; line-height: 1.5; }
 @media (max-width: 760px) { .unm { grid-template-columns: minmax(0, 1fr); } }
@@ -400,11 +427,12 @@ async function reclassify() {
 .test .input { flex: 1; min-width: 160px; }
 .hint { margin: 0; padding-bottom: 4px; font-size: 13px; }
 .steps ol { margin: 6px 0 0; padding-left: 20px; line-height: 1.7; }
-.flash { margin: 10px 0 0; line-height: 1.6; }
+.flash { margin: 0 0 10px; line-height: 1.6; }
 .bulk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: var(--sunk); }
 .ck { width: 34px; }
 .acts { white-space: nowrap; }
 .acts .btn + .btn { margin-left: 6px; }
+@media (max-width: 640px) { .acts .btn { display: flex; margin-left: auto; } .acts .btn + .btn { margin: 4px 0 0 auto; } .ud { white-space: normal; overflow-wrap: anywhere; } }
 .ign { border-top: 1px solid var(--line); }
 .ign summary { cursor: pointer; color: var(--muted); }
 .ign p { margin: 6px 0; }

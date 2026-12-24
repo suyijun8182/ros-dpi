@@ -28,6 +28,14 @@ export function pickSite(fromQuery) {
   return slug
 }
 
+/** 站点状态对应的颜色：grey 已停用 / bad RouterOS 连不上 / warn 没收到流量 / ok 正常 */
+export function siteLevel(s) {
+  if (!s.enabled) return 'grey'
+  if (s.ros_enabled && !s.ros_ok && s.ros_last_poll) return 'bad'
+  return s.receiving ? 'ok' : 'warn'
+}
+export const LEVEL_TEXT = { grey: 'off', bad: 'rosDown', warn: 'noFlow', ok: 'ok' }
+
 let generation = 0
 export async function loadSites(http) {
   const my = ++generation
