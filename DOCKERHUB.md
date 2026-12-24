@@ -36,6 +36,7 @@ services:
 
 ## What's new
 
+- **0.8.11** · 识别规则分页并把未识别域名放在最前；全部站点用红黄绿标出状态；请求日志导入附格式示例；列表支持键盘操作；调低保留天数前先确认。Tabbed rules page, colour-coded site status, import format example, keyboard-friendly lists, and a confirmation before shortening retention.
 - **0.8.10** · 提高浅色与深色模式的文字对比度；总览文案与数据保留天数显示实际值；弹窗支持 Esc 关闭。Better text contrast in both themes, accurate overview and retention figures, and dialogs that close with Esc.
 - **0.8.9** · 修复一批页面问题：访问日志可按终端和应用名称搜索，加载失败可重试；审计规则显示并可选择生效站点；内网 HTTP 下可正常复制命令和令牌；流向图补上香港、澳门、新加坡。Fixes page issues: access log search by host and app name with retry, audit rule site scope, copying over plain HTTP, and Hong Kong, Macao and Singapore on the flow map.
 - **0.8.8** · 从根本降低内存：社区库、自学习库、ASN 和域名索引改为紧凑结构，投票与社区库流式处理，识别结果不变；同等规模模拟下进程内存约 288 → 168 MB。Much lower memory: compact indexes and streamed community sync with identical classification results (about 288 → 168 MB in a simulated workload).
