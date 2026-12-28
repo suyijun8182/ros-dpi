@@ -12,11 +12,13 @@ Core 语句（Model.__table__ 上的 insert / upsert）不受影响，由调用�
 from sqlalchemy import event
 from sqlalchemy.orm import Session, with_loader_criteria
 
-from app.models import (DEFAULT_SITE, AccessLog, AccuracyProbe, AuditEvent, Department, Host, HostDomainDay, HostName,
-                        Person, PersonDevice, RequestLog, TrafficDay, TrafficHour, TrafficMinute, UnmatchedDay)
+from app.models import (DEFAULT_SITE, AccessLog, AccuracyProbe, AuditEvent, Department, FlowMonitor, Host, HostDomainDay,
+                        HostName, MonitorHour, MonitorPeerDay, Person, PersonDevice, RequestLog, TrafficDay, TrafficHour,
+                        TrafficIPVer, TrafficMinute, UnmatchedDay)
 
 SITE_MODELS = (TrafficMinute, TrafficHour, TrafficDay, HostDomainDay, UnmatchedDay, Host, HostName, PersonDevice,
-               AccessLog, RequestLog, AuditEvent, Person, Department, AccuracyProbe)
+               AccessLog, RequestLog, AuditEvent, Person, Department, AccuracyProbe,
+               TrafficIPVer, FlowMonitor, MonitorHour, MonitorPeerDay)
 
 
 def site_of(db) -> str:

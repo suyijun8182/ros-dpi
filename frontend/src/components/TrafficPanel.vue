@@ -9,8 +9,10 @@
       <select v-if="tab === 'live'" id="tp-unit" class="sel" v-model="ui.rateUnit" :aria-label="t('traffic.unit')">
         <option value="bit">bit/s</option><option value="byte">Byte/s</option>
       </select>
-      <select v-if="tab === 'history' && groups && groups.series.length" id="tp-view" class="sel" v-model="ui.trendMode" :aria-label="t('traffic.view')">
-        <option value="pair">{{ t('traffic.all') }}</option><option value="groups">{{ t('chart.mode.groups') }}</option>
+      <select v-if="tab === 'history' && (hasGroups || hasVersions)" id="tp-view" class="sel" v-model="mode" :aria-label="t('traffic.view')">
+        <option value="pair">{{ t('traffic.all') }}</option>
+        <option v-if="hasVersions" value="ipver">IPv4 / IPv6</option>
+        <option v-if="hasGroups" value="groups">{{ t('chart.mode.groups') }}</option>
       </select>
     </div>
     <div class="tp-b">
@@ -24,6 +26,7 @@
         <div v-if="onlineNow != null"><dt>{{ t('traffic.onlineNow') }}:</dt><dd class="num">{{ onlineNow }}</dd></div>
         <div><dt>{{ t('traffic.onlinePeak') }}:</dt><dd class="num">{{ onlinePeak }}</dd></div>
       </dl>
+      <IpVersionStats v-if="tab === 'history' && ipver" :ipver="ipver" />
       <div class="note faint" v-if="tab === 'live' && rt">{{ rt.source === 'wan' ? t('traffic.fromWan', { name: rt.interface }) : t('traffic.fromFlow') }}</div>
       <Chart :option="opt" :height="height" />
     </div>
@@ -34,15 +37,18 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import http from '../api.js'
-import { groupsOption, onlineOption, trendOption } from '../charts.js'
+import { groupsOption, ipverOption, onlineOption, trendOption } from '../charts.js'
 import { bytes, rate } from '../format.js'
 import { ui } from '../state.js'
 import Chart from './Chart.vue'
+import IpVersionStats from './IpVersionStats.vue'
 
 const props = defineProps({
   total: { type: Object, default: () => ({ up: 0, down: 0 }) },  // 本期累计 {up, down}
   live: Object,                 // 此刻速率 {up, down}，B/s
   points: { type: Array, default: () => [] },   // 历史流量 [{ts, up, down}]
+  ipver: Object,
+  ipverTrend: Object,
   groups: Object,               // 按应用大类的历史流量 trend_groups
   online: Array,                // 历史在线终端 [{ts, n}]
   onlineNow: Number,            // 此刻在线终端数（和看哪个时间范围无关）
@@ -53,6 +59,18 @@ const props = defineProps({
 const { t, locale } = useI18n()
 const tabs = computed(() => [props.realtime && 'live', 'history', props.online && 'online'].filter(Boolean))
 const tab = ref(props.realtime ? 'live' : 'history')
+
+const hasGroups = computed(() => !!props.groups?.series.length)
+const hasVersions = computed(() => !!(props.ipver && props.ipverTrend))
+// 主机等页面没有版本拆分，只在当前组件回退，保留概览页的偏好。
+const mode = computed({
+  get: () => {
+    if (ui.trendMode === 'ipver' && hasVersions.value) return 'ipver'
+    if (ui.trendMode === 'groups' && hasGroups.value) return 'groups'
+    return 'pair'
+  },
+  set: value => { ui.trendMode = value },
+})
 
 const speed = v => (ui.rateUnit === 'byte' ? `${bytes(v)}/s` : rate(v))
 const onlinePeak = computed(() => Math.max(0, ...(props.online || []).map(p => p.n)))
@@ -75,7 +93,8 @@ const opt = computed(() => {
     return trendOption(pts, rt.value && rt.value.source === 'wan' ? 'second' : 'minute', { asRate: true, unit: ui.rateUnit })
   }
   if (tab.value === 'online') return onlineOption(props.online || [], props.gran)
-  if (ui.trendMode === 'groups' && props.groups && props.groups.series.length) return groupsOption(props.groups)
+  if (mode.value === 'ipver') return ipverOption(props.ipverTrend)
+  if (mode.value === 'groups') return groupsOption(props.groups)
   return trendOption(props.points, props.gran)
 })
 </script>

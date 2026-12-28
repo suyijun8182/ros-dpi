@@ -108,6 +108,8 @@
             <div class="t-v num accent">{{ bytes(d.range_total.total) }}</div>
             <div class="t-s"><span class="num down">↓{{ bytes(d.range_total.down) }}</span><span class="num up">↑{{ bytes(d.range_total.up) }}</span>
               <span class="faint" v-if="ui.range !== 'month'">{{ t('overview.monthShort') }} {{ bytes(d.totals.month.total) }}</span></div>
+            <IpVersionStats v-if="d.ipver" :ipver="d.ipver" />
+            <div v-if="unsplit > d.range_total.total * 0.01" class="small faint">{{ t('overview.unsplit', { size: bytes(unsplit) }) }}</div>
           </div>
           <div class="tile">
             <div class="t-h"><Icon name="apps" /><b>{{ t('overview.identified') }}</b></div>
@@ -125,7 +127,7 @@
             @pick="p => $router.push({ path: '/apps', query: p.cat ? { cat: p.cat } : { group: p.group } })" /></div>
         </div>
         <TrafficPanel realtime :total="d.range_total" :live="{ up: liveUp, down: liveDown }" :points="d.trend"
-                      :groups="d.trend_groups" :online="d.online_trend" :online-now="d.online" :gran="gran" height="292px" />
+                      :ipver="d.ipver" :ipver-trend="d.ipver_trend" :groups="d.trend_groups" :online="d.online_trend" :online-now="d.online" :gran="gran" height="292px" />
       </div>
 
       <div class="grid g2 mt">
@@ -166,6 +168,7 @@ import BarList from '../components/BarList.vue'
 import Chart from '../components/Chart.vue'
 import Composition from '../components/Composition.vue'
 import Icon from '../components/Icon.vue'
+import IpVersionStats from '../components/IpVersionStats.vue'
 import Modal from '../components/Modal.vue'
 import RangeTabs from '../components/RangeTabs.vue'
 import TrafficPanel from '../components/TrafficPanel.vue'
@@ -179,6 +182,7 @@ const showHealth = ref(false)
 const { loading, error } = usePoll(() => getFresh('/overview', { range: ui.range }, r => { d.value = r }),
   30000, () => ui.range)
 
+const unsplit = computed(() => d.value?.ipver ? d.value.range_total.total - d.value.ipver.v4.total - d.value.ipver.v6.total : 0)
 const useWan = computed(() => d.value.router.enabled && d.value.router.ok)
 const liveUp = computed(() => (useWan.value ? d.value.rate.wan_up : d.value.rate.flow_up))
 const liveDown = computed(() => (useWan.value ? d.value.rate.wan_down : d.value.rate.flow_down))

@@ -9,7 +9,7 @@ from collections import Counter, OrderedDict, defaultdict
 from sqlalchemy import bindparam, delete, func, insert, literal_column, select, text, tuple_, update
 from sqlalchemy.exc import DataError, IntegrityError
 
-from app import timeutil
+from app import monitors, timeutil
 from app.classify import GENERIC_APPS, RULES_FILE, Classifier, active_v2fly_file
 from app.collector.ipfix import FlowDecoder
 from app.collector.tls import SniExtractor, ethernet_ip, ip_ttl
@@ -21,9 +21,9 @@ from app.capture import capture
 from app.dnsmap import ConnNames, DnsMap
 from app.memory import estimate_cache_bytes, measure_job
 from app.models import DEFAULT_SITE, RequestLog
-from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, Host, HostDomainDay, OpLog, Setting, TrafficDay,
-                        TrafficHour, UnmatchedDay,
-                        TrafficMinute)
+from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, FlowMonitor, Host, HostDomainDay,
+                        MonitorHour, MonitorPeerDay, OpLog, Setting, TrafficDay, TrafficHour, TrafficIPVer, TrafficMinute,
+                        UnmatchedDay)
 
 _ZERO = {"0.0.0.0", "::"}
 ONLINE_SECONDS = 300  # 最近 5 分钟有流量算在线
@@ -50,6 +50,10 @@ _classifier_reload_lock = threading.Lock()
 _shared: dict = {"classifier": None}
 _vid_lock = threading.Lock()
 _vid_last = [0]
+
+
+def _ip_version(ip):
+    return 6 if ":" in ip and not ip.lower().startswith("::ffff:") else 4
 
 
 def _next_visit_id() -> int:
@@ -157,6 +161,13 @@ class Engine:
         self._lan_cache_limit = cache_entry_limit(11)
 
         self._buf: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0, 0])
+        self._ipver = defaultdict(lambda: [0, 0, 0])
+        self.monitors = ()
+        self.monitor_rate = {}
+        self._monitor = {}  # 监控编号 -> [上行, 下行, 流记录数, 最近]
+        self._peers = {}    # (监控编号, 源, 源端口, 目的, 目的端口, 协议) -> [上行, 下行, 流记录数, 最近, 终端]
+        self._peer_keys = defaultdict(set)  # 每个监控今天已记的通信，跨分钟窗口保留
+        self._peer_day = None
         self._dom: dict[tuple[str, str, str], int] = defaultdict(int)
         self._seen: dict[str, tuple[str, str | None, int]] = {}  # host_key -> (ip, mac, ts)
         self._ipdest: dict[tuple[str, str, str], int] = defaultdict(int)  # (host_key, 远端 IP, app) -> bytes
@@ -451,10 +462,7 @@ class Engine:
                 app = next((a for a in map(self.classifier.app_by_label, names) if a), app)
             self._proxy_stat(node, group, app, up, down, new, now)
             key, mac = self.host_key(host_ip, None)
-            b = self._buf[(key, app)]
-            b[0] += up
-            b[1] += down
-            b[2] += 1
+            self._traffic(key, app, host_ip, sport, remote, dport, proto, up, down, now)
             if qname:
                 self._dom[(key, qname, app)] += up + down
             elif dst:
@@ -534,7 +542,9 @@ class Engine:
             # WAN 入方向、记录的是 DNAT 前地址：用 post-NAT 目的地址找终端（端口也是 NAT 前的，只能按终端查）
             direction, host_ip, remote, rport, hport = "down", post_dst, src, r.get("sport", 0), r.get("post_dport", -1)
         else:
-            # 内网互访，或路由器自身的流量
+            # 内网互访，或路由器自身的流量。只给指定 IP 的监控记账，不进全网总量。
+            if self.monitors:
+                self._match_monitors(None, src, r.get("sport", 0), dst, r.get("dport", 0), proto, nbytes, 0, now)
             self.stats["flows_dropped"] += 1
             return None
 
@@ -565,12 +575,8 @@ class Engine:
         self.stats["match"][src_kind] += nbytes
         key, mac = self.host_key(host_ip, mac)
 
-        b = self._buf[(key, app)]
-        if direction == "up":
-            b[0] += nbytes
-        else:
-            b[1] += nbytes
-        b[2] += 1
+        up, down = (nbytes, 0) if direction == "up" else (0, nbytes)
+        self._traffic(key, app, host_ip, hport, remote, rport, proto, up, down, now)
         if qname:
             self._dom[(key, qname, app)] += nbytes
             if len(self._dom_ip) < 50_000:
@@ -587,6 +593,66 @@ class Engine:
         self.stats["bytes_seen"] += nbytes
         self.stats["last_flow"] = int(now)
         return key, app, direction
+
+    def _traffic(self, key, app, host_ip, hport, remote, rport, proto, up, down, now):
+        # 两端版本相同时不必再解析 FakeIP，结果一定相同。
+        ver = _ip_version(remote or host_ip)
+        if ver != _ip_version(host_ip) and self.is_fakeip(remote):
+            ver = _ip_version(host_ip)
+        for b in (self._buf[(key, app)], self._ipver[ver]):
+            b[0] += up
+            b[1] += down
+            b[2] += 1
+        if self.monitors:
+            self._match_monitors(key, host_ip, hport, remote, rport, proto, up, down, now)
+
+    def _match_monitors(self, host, ip, port, remote, rport, proto, up, down, now):
+        local = monitors.Endpoint(ip, port)
+        other = monitors.Endpoint(remote, rport)
+        for rule in self.monitors:
+            if host is None and not (rule.src or rule.dst):
+                continue
+            pair = rule.match(local, other, proto)
+            if not pair:
+                continue
+            # 同一个落库窗口共用一天，只在第一条命中时检查是否换日。
+            if not self._peers:
+                day = timeutil.day_bucket(now)
+                if day != self._peer_day:
+                    self._peer_day = day
+                    self._peer_keys.clear()
+            src, dst = pair
+            # 普通连接无论谁发起都以终端为准。内网互访按监控方向区分去回。
+            u, d = (down, up) if host is None and src is other else (up, down)
+            peer = rule.peer(src, dst, proto)
+            keys = self._peer_keys[rule.id]
+            key = host
+            if peer not in keys:
+                if len(keys) < monitors.MAX_PEERS:
+                    keys.add(peer)
+                else:
+                    peer, key = ("*", 0, "*", 0, 0), None
+            total = self._monitor.setdefault(rule.id, [0, 0, 0, 0])
+            detail = self._peers.setdefault((rule.id, *peer), [0, 0, 0, 0, key])
+            for row in (total, detail):
+                row[0] += u
+                row[1] += d
+                row[2] += 1
+                row[3] = max(row[3], int(now))
+            detail[4] = key
+
+    def forget_monitor_locked(self, mid):
+        """删除已提交，调用方持有 _flush_lock。防止 SQLite 复用编号后写进旧统计。"""
+        with self.lock:
+            self.monitors = tuple(r for r in self.monitors if r.id != mid)
+            self.monitor_rate.pop(mid, None)
+            self._peer_keys.pop(mid, None)
+            self._monitor.pop(mid, None)
+            self._peers = {k: v for k, v in self._peers.items() if k[0] != mid}
+        # 待重试队列由 _flush_lock 保护，大队列的清理不阻塞收包。
+        for p in self._pending or ():
+            p.get("monitor", {}).pop(mid, None)
+            p["peers"] = {k: v for k, v in p.get("peers", {}).items() if k[0] != mid}
 
     @staticmethod
     def _port_bucket(proto: int, port: int) -> int:
@@ -689,8 +755,10 @@ class Engine:
         """调用方持有 _flush_lock，等落库和审计都结束后才能丢弃缓冲。"""
         with self.lock:
             self._retired = True
+            self.monitors = ()
             self._pending = None
             for buf in (self._buf, self._dom, self._dom_ip, self._seen, self._ipdest, self._unm,
+                        self._ipver, self._monitor, self._peers, self._peer_keys, self.monitor_rate,
                         self.sessions, self.visits, self._closed_visits):
                 buf.clear()
             self.finished_visits = []
@@ -714,6 +782,9 @@ class Engine:
         with self.lock:
             visits, visit_upd = self.take_visits(now, final)
             buf, self._buf = self._buf, defaultdict(lambda: [0, 0, 0])
+            ipver, self._ipver = self._ipver, defaultdict(lambda: [0, 0, 0])
+            monitor, self._monitor = self._monitor, {}
+            peers, self._peers = self._peers, {}
             dom, self._dom = self._dom, defaultdict(int)
             dom_ip, self._dom_ip = self._dom_ip, {}
             seen, self._seen = self._seen, {}
@@ -739,11 +810,13 @@ class Engine:
         self.host_rate = {h: (u / elapsed, d / elapsed) for h, (u, d) in hr.items()}
         self.host_conns = dict(hc)
         self.app_rate = {a: (u / elapsed, d / elapsed) for a, (u, d) in ar.items()}
+        self.monitor_rate = {mid: (u / elapsed, d / elapsed) for mid, (u, d, _, _) in monitor.items()}
         self.total_rate = (sum(v[0] for v in hr.values()) / elapsed, sum(v[1] for v in hr.values()) / elapsed)
 
         # 第 0 秒执行的 flush 装的是上一分钟的数据：按 now - 1 分桶（否则 23:59 的流量会记进第二天）
         ref = now - 1
         payload = {"site": self.site, "ts": (timeutil.minute_bucket(ref), timeutil.hour_bucket(ref), timeutil.day_bucket(ref)),
+                   "ipver": dict(ipver), "monitor": monitor, "peers": peers,
                    "buf": dict(buf), "dom": dict(dom), "dom_ip": dict(dom_ip), "seen": dict(seen),
                    "ipdest": dict(ipdest), "unm": dict(unm), "visits": visits, "visit_upd": visit_upd,
                    "dns": self.dns.take_dirty(), "finished": getattr(self, "finished_visits", [])}
@@ -821,7 +894,8 @@ class Engine:
         return new_hosts
 
     def _sections(self):
-        return (("traffic", self._w_traffic), ("domains", self._w_domains), ("hosts", self._w_hosts),
+        return (("traffic", self._w_traffic), ("monitors", self._w_monitors),
+                ("domains", self._w_domains), ("hosts", self._w_hosts),
                 ("visits", self._w_visits), ("dns", self._w_dns), ("geo", self._w_geo), ("unmatched", self._w_unmatched))
 
     def _write_flush(self, db, p: dict) -> list:
@@ -842,6 +916,31 @@ class Engine:
         for table, ts in ((TrafficMinute.__table__, m), (TrafficHour.__table__, h), (TrafficDay.__table__, d)):
             for chunk in _chunks([{**r, "ts": ts} for r in rows], 500):
                 upsert_add(db, table, chunk, ["site", "ts", "host", "app"], ["up", "down", "flows"])
+
+        # 即使遇到坏数据改为逐段写，也要与总流量在同一个事务中提交。
+        hour = timeutil.local_hour(m)
+        rows = [{"site": site, "ts": hour, "ver": ver, "up": u, "down": down, "flows": f}
+                for ver, (u, down, f) in p.get("ipver", {}).items()]
+        upsert_add(db, TrafficIPVer.__table__, rows, ["site", "ts", "ver"], ["up", "down", "flows"])
+
+    @staticmethod
+    def _w_monitors(db, p):
+        totals = p.get("monitor")
+        if not totals:
+            return
+        site = p.get("site", DEFAULT_SITE)
+        hour, day = timeutil.local_hour(p["ts"][0]), p["ts"][2]
+        ids = set(db.scalars(select(FlowMonitor.id).where(FlowMonitor.site == site, FlowMonitor.id.in_(totals.keys()))))
+        rows = [{"site": site, "ts": hour, "monitor": mid, "up": u, "down": d, "flows": f, "last": last}
+                for mid, (u, d, f, last) in totals.items() if mid in ids]
+        upsert_add(db, MonitorHour.__table__, rows, ["site", "ts", "monitor"], ["up", "down", "flows"], ["last"])
+        peers = [{"site": site, "ts": day, "monitor": mid, "src": src, "sport": sport, "dst": dst, "dport": dport,
+                  "proto": proto, "host": host, "up": u, "down": d, "flows": f, "last": last}
+                 for (mid, src, sport, dst, dport, proto), (u, d, f, last, host) in p.get("peers", {}).items()
+                 if mid in ids]
+        for chunk in _chunks(peers, 500):
+            upsert_add(db, MonitorPeerDay.__table__, chunk, ["site", "ts", "monitor", "src", "sport", "dst", "dport", "proto"],
+                       ["up", "down", "flows"], ["last", "host"])
 
     @staticmethod
     def _w_domains(db, p):
@@ -930,10 +1029,31 @@ class Engine:
                 h.hostname = r["hostname"]
         return new
 
+    def _restore_peer_keys(self, day):
+        """当天重启后延续明细上限，停用后再启用的监控也算。"""
+        t = MonitorPeerDay
+        keys = defaultdict(set)
+        with database.session() as db:
+            q = select(t.monitor, t.src, t.sport, t.dst, t.dport, t.proto).where(
+                t.site == self.site, t.ts == day, t.src != "*")
+            for mid, *peer in db.execute(q):
+                if len(keys[mid]) < monitors.MAX_PEERS:
+                    keys[mid].add(tuple(peer))
+        with self.lock:
+            if self._peer_day is None:
+                self._peer_day, self._peer_keys = day, keys
+
     def load_state(self, full: bool = True):
-        """启动时恢复 DNS 映射、自定义规则和界面设置。full=False（其它站点）：只恢复 DNS 映射，
+        """启动时恢复 DNS 映射、自定义规则和界面设置。full=False（其它站点）：恢复 DNS 映射和本站监控，
         一次性的升级回填、识别器加载由默认站点做一次（识别器共用）"""
         now = int(time.time())
+        try:
+            with self._flush_lock:
+                if self._peer_day is None:
+                    self._restore_peer_keys(timeutil.day_bucket(now))
+                monitors.reload(self)
+        except Exception as e:  # noqa: BLE001
+            print(f"[engine] 站点 {self.site} 加载监控失败：{e}", flush=True)
         with database.session() as db:
             with db.execute(select(DnsCache.ip, DnsCache.name, DnsCache.cname, DnsCache.expires)
                             .where(DnsCache.expires > now).order_by(DnsCache.expires, DnsCache.ip)
@@ -969,7 +1089,7 @@ class Engine:
             print(f"[db] 已回填 {len(doms)} 个域名的主域名列", flush=True)
 
     _memory_tables = ("sessions", "visits", "_closed_visits", "_buf", "_dom", "_ipdest", "_unm",
-                      "_seen")
+                      "_seen", "_ipver", "_monitor", "_peers", "_peer_keys", "monitor_rate")
 
     def memory_counts(self) -> dict:
         """Counts only: no traffic contents or expensive recursive heap traversal."""
@@ -1024,6 +1144,11 @@ class Engine:
                 # 还没有数据库：访问记录、域名 / IP 统计攒着也写不出去，超量就丢，别把内存撑爆
                 if len(self._closed_visits) > 100_000:
                     self._closed_visits = self._closed_visits[-100_000:]
+                if (len(self._monitor) > monitors.MAX_MONITORS
+                        or len(self._peers) > monitors.MAX_MONITORS * (monitors.MAX_PEERS + 1)):
+                    self._peers.clear()
+                    self._monitor.clear()
+                    self._peer_keys.clear()
                 for name in ("_dom", "_ipdest", "_seen", "_unm"):
                     if len(getattr(self, name)) > 200_000:
                         getattr(self, name).clear()
@@ -1041,6 +1166,9 @@ class Engine:
             for model, col, days in ((TrafficMinute, TrafficMinute.ts, r["minute"]),
                                      (TrafficHour, TrafficHour.ts, r["hour"]),
                                      (TrafficDay, TrafficDay.ts, r["day"]),
+                                     (TrafficIPVer, TrafficIPVer.ts, r["day"]),
+                                     (MonitorHour, MonitorHour.ts, r["day"]),
+                                     (MonitorPeerDay, MonitorPeerDay.ts, 31),
                                      (HostDomainDay, HostDomainDay.ts, r["domain"]),
                                      (UnmatchedDay, UnmatchedDay.ts, UNMATCHED_DAYS),
                                      (DomainGeo, DomainGeo.updated, r["domain"]),
@@ -1063,13 +1191,18 @@ class Engine:
 def _merge_payload(a: dict, b: dict) -> dict:
     """把两次分钟窗口的落库数据合并成一份（a 较早）：数值累加、seen/DNS 取较新的，访问行拼接。"""
     out = dict(b)
-    buf = {k: list(v) for k, v in b["buf"].items()}
-    for k, v in a["buf"].items():
-        cur = buf.setdefault(k, [0, 0, 0])
-        cur[0] += v[0]
-        cur[1] += v[1]
-        cur[2] += v[2]
-    out["buf"] = buf
+    for name in ("buf", "unm", "ipver", "monitor", "peers"):
+        rows = {k: list(v) for k, v in b.get(name, {}).items()}
+        for k, v in a.get(name, {}).items():
+            if k not in rows:
+                rows[k] = list(v)
+                continue
+            cur = rows[k]
+            for i in range(3):
+                cur[i] += v[i]
+            if name in ("monitor", "peers") and v[3] > cur[3]:
+                cur[3:] = v[3:]
+        out[name] = rows
     dom = dict(b["dom"])
     for k, v in a["dom"].items():
         dom[k] = dom.get(k, 0) + v
@@ -1078,13 +1211,6 @@ def _merge_payload(a: dict, b: dict) -> dict:
     for k, v in a["ipdest"].items():
         ipdest[k] = ipdest.get(k, 0) + v
     out["ipdest"] = ipdest
-    unm = {k: list(v) for k, v in b.get("unm", {}).items()}
-    for k, v in a.get("unm", {}).items():
-        cur = unm.setdefault(k, [0, 0, 0])
-        cur[0] += v[0]
-        cur[1] += v[1]
-        cur[2] += v[2]
-    out["unm"] = unm
     out["dom_ip"] = {**a["dom_ip"], **b["dom_ip"]}
     seen = dict(a["seen"])
     for k, v in b["seen"].items():
@@ -1155,7 +1281,7 @@ def _purge(db, model, col, days: int):
     if days <= 0:
         return
     cut = int(time.time()) - days * 86400
-    if model in (TrafficMinute, TrafficHour, TrafficDay, HostDomainDay):
+    if model in (TrafficMinute, TrafficHour, TrafficDay, HostDomainDay, TrafficIPVer, MonitorHour, MonitorPeerDay):
         return _purge_by_site(db, model.__table__, cut)
     pks = list(model.__table__.primary_key.columns)
     while True:

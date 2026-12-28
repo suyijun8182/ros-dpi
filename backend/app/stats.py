@@ -8,7 +8,7 @@ from sqlalchemy import distinct, func, literal_column, or_, select
 from app import hostnames, timeutil
 from app.classify import GENERIC_APPS, UNIDENTIFIED_CATEGORIES
 from app.engine import ONLINE_SECONDS, engine
-from app.models import Host, HostDomainDay, TrafficDay, TrafficHour, TrafficMinute, UnmatchedDay
+from app.models import Host, HostDomainDay, TrafficDay, TrafficHour, TrafficIPVer, TrafficMinute, UnmatchedDay
 from app.scoping import site_of
 # 多站点（0.7.0）：这里的查询都靠会话的站点自动过滤（scoping.py）；实时速率等内存状态取会话站点的 Engine
 
@@ -170,6 +170,39 @@ def trend(db, gran: str, start, end, host=None, app=None) -> list[dict]:
     data = {int(ts): (int(u), int(d)) for ts, u, d, _f in db.execute(q)}
     return [{"ts": ts, "up": data.get(ts, (0, 0))[0], "down": data.get(ts, (0, 0))[1]}
             for ts in _buckets(gran, start, end)]
+
+
+def ipver(db, start, end) -> dict:
+    t = TrafficIPVer
+    out = {k: {"up": 0, "down": 0, "total": 0} for k in ("v4", "v6")}
+    out["since"] = db.scalar(select(func.min(t.ts)))
+    q = _where(select(t.ver, func.sum(t.up), func.sum(t.down)), t, start, end).group_by(t.ver)
+    for ver, up, down in db.execute(q):
+        out[f"v{ver}"] = {"up": int(up), "down": int(down), "total": int(up) + int(down)}
+    return out
+
+
+def hourly_trend(rows, gran, start, end) -> list[dict]:
+    """本地小时表按天合并，或按桶起点落在与 trend 相同的小时轴上。"""
+    bucket = timeutil.day_bucket if gran == "day" else timeutil.hour_bucket
+    data = defaultdict(lambda: [0, 0])
+    for ts, up, down in rows:
+        pair = data[bucket(ts)]
+        pair[0] += int(up)
+        pair[1] += int(down)
+    return [{"ts": ts, "up": data[ts][0], "down": data[ts][1]} for ts in _buckets(gran, start, end)]
+
+
+def ipver_trend(db, gran, start, end) -> dict:
+    t = TrafficIPVer
+    rows = defaultdict(list)
+    for ver, ts, up, down in db.execute(_where(select(t.ver, t.ts, t.up, t.down), t, start, end)):
+        rows[ver].append((ts, up, down))
+    out = {"ts": _buckets(gran, start, end), "gran": gran}
+    for ver in (4, 6):
+        points = hourly_trend(rows[ver], gran, start, end)
+        out[f"v{ver}"] = {k: [p[k] for p in points] for k in ("up", "down")}
+    return out
 
 
 def trend_groups(db, gran: str, start, end, host=None, app=None, max_series=7) -> dict:

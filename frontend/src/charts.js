@@ -74,7 +74,7 @@ function lineChart(lines, labels, kind, { area = false, compact = false } = {}) 
       name: l.name, type: 'line', data: l.data, smooth: false,
       // 只有几个点时把点画出来，不然一个点的线什么都看不见
       symbol: 'emptyCircle', symbolSize: 7, showSymbol: l.data.length <= 3,
-      lineStyle: { width: 1.6, color: l.color }, itemStyle: { color: l.color, borderWidth: 2 },
+      lineStyle: { width: 1.6, color: l.color, type: l.dash ? 'dashed' : 'solid' }, itemStyle: { color: l.color, borderWidth: 2 },
       areaStyle: area ? { color: l.color, opacity: 0.12 } : undefined,
       emphasis: { focus: 'none' },
     })),
@@ -98,6 +98,20 @@ export function trendOption(points, gran = 'hour', { asRate = false, unit = 'bit
 /** 图例翻页按钮：能点的用品牌色，到头的变淡 */
 const legendPager = () => ({ pageIconColor: css('--brand-ink'), pageIconInactiveColor: css('--line-strong'), pageIconSize: 11,
   pageTextStyle: { color: css('--muted'), fontFamily: FONT }, pageButtonItemGap: 8 })
+
+/** 两个版本共用上下行颜色，IPv6 用虚线。 */
+export function ipverOption(trend) {
+  const lines = ['v4', 'v6'].flatMap(v => [
+    { name: `IP${v} ${t('common.up')}`, color: upColor(), data: trend[v].up, dash: v === 'v6' },
+    { name: `IP${v} ${t('common.down')}`, color: downColor(), data: trend[v].down, dash: v === 'v6' },
+  ])
+  const opt = lineChart(lines, trend.ts.map(ts => fmtTime(ts, trend.gran)), 'bytes')
+  // 图例用箭头节省宽度，提示框仍保留完整的上下行文字。
+  const names = new Map(lines.map((line, i) => [line.name, ['IPv4 ↑', 'IPv4 ↓', 'IPv6 ↑', 'IPv6 ↓'][i]]))
+  opt.legend = { ...opt.legend, itemWidth: 18, itemGap: 8, formatter: name => names.get(name) }
+  opt.grid.top = 56
+  return opt
+}
 
 /** 按应用大类拆分的历史流量：每个大类一条线（颜色固定跟随大类），最多 7 个大类 + 其他 */
 export function groupsOption(tg) {

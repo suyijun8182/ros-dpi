@@ -1,14 +1,15 @@
 <template>
   <div>
-    <!-- 子标签：实时连接 / 访问目标排行 / 代理分流 -->
+    <!-- 子标签：实时连接 / 访问目标排行 / 代理分流 / 请求路径 / 自定义监控 -->
     <div class="page-h">
-      <div class="seg tabs" role="tablist">
+      <div ref="tabs" class="seg tabs" role="tablist">
         <button v-for="k in TABS" :key="k" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="setTab(k)">{{ t('flow.tab.' + k) }}</button>
       </div>
       <span class="sp" />
-      <RangeTabs v-if="tab === 'dest' || (tab === 'requests' && !route.query.start)" />
+      <RangeTabs v-if="tab === 'dest' || tab === 'monitor' || (tab === 'requests' && !route.query.start)" />
     </div>
     <div v-if="err" class="err">{{ err }}</div>
+    <MonitorPanel v-if="tab === 'monitor'" :key="siteState.current + ':' + ui.range" />
     <RequestLogs v-if="tab === 'requests'" />
 
     <!-- 实时连接 -->
@@ -189,20 +190,29 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import http, { enc, getFresh } from '../api.js'
 import Icon from '../components/Icon.vue'
+import MonitorPanel from '../components/MonitorPanel.vue'
 import RangeTabs from '../components/RangeTabs.vue'
 import RequestLogs from '../components/RequestLogs.vue'
 import WorldMap from '../components/WorldMap.vue'
 import { duration, exportCsv } from '../csv.js'
 import { appName, bytes, catColor, countryName, pct, rate } from '../format.js'
+import { siteState } from '../site.js'
 import { ui } from '../state.js'
 import { remoteEntry } from '../remote-link.js'
 
-const TABS = ['live', 'dest', 'proxy', 'requests']
+const TABS = ['live', 'dest', 'proxy', 'requests', 'monitor']
 const SRC_CLASS = { conn: 'ok', proxy: 'ok', pair: '', ip: 'grey', none: 'warn' }
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const tab = computed(() => (TABS.includes(route.query.tab) ? route.query.tab : 'live'))
+const tabs = ref(null)
+function revealTab() {
+  const el = tabs.value
+  if (el && el.scrollWidth > el.clientWidth) el.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+onMounted(revealTab)
+watch(tab, revealTab, { flush: 'post' })
 const setTab = k => router.replace({ query: k === 'live' ? {} : { tab: k } })
 function requestsFor(s) {
   return { path: '/flow', query: { site: route.query.site, tab: 'requests', client: s.host_ip,

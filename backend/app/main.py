@@ -23,7 +23,7 @@ from app.models import Setting
 from app.respcache import ClearCacheOnWrite
 from app.sites import registry
 from app import audit  # noqa: F401  挂上审计（engine.audit）
-from app.routers import admin, auth, diag, setup, stats
+from app.routers import admin, auth, diag, monitors, setup, stats
 from app.routers import share as share_router
 from app.routers import sites as sites_router
 from app.routers import audit as audit_router
@@ -329,7 +329,7 @@ async def _unhandled(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": f"服务器内部错误：{type(exc).__name__}"})
 
 
-for r in (setup.router, auth.router, stats.router, admin.router, audit_router.router, people_router.router,
+for r in (setup.router, auth.router, stats.router, monitors.router, admin.router, audit_router.router, people_router.router,
           compliance_router.router, share_router.router, diag.router, sites_router.router, requests_router.router):
     app.include_router(r)
 

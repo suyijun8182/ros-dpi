@@ -11,7 +11,7 @@ const systemTheme = () => (media && media.matches ? 'dark' : 'light')
 export const ui = reactive({
   range: ({ last7: 'week', last30: 'month' })[read('rosdpi.range', 'today')] || read('rosdpi.range', 'today'),
   theme: document.documentElement.dataset.theme || systemTheme(),
-  trendMode: read('rosdpi.trendMode', 'pair'),    // 历史流量：pair 上下行合计 | groups 按应用大类
+  trendMode: read('rosdpi.trendMode', 'pair'),    // 历史流量：pair 上下行合计 | groups 按应用大类 | ipver 按 IP 版本
   rateUnit: read('rosdpi.rateUnit', 'bit'),        // 速率单位：bit（bit/s）| byte（Byte/s）
   side: read('rosdpi.side', 'full'),               // 侧边栏：full 图标 + 文字 | mini 只有图标
 })

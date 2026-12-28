@@ -48,6 +48,60 @@ class TrafficDay(Base):
     __table_args__ = (Index("ix_tday_host_ts", "host", "ts"), Index("ix_tday_app_ts", "app", "ts"))
 
 
+class TrafficIPVer(Base):
+    __tablename__ = "traffic_ipver"
+    site = _site_pk()
+    ts = Column(BigInteger, primary_key=True, autoincrement=False)
+    ver = Column(Integer, primary_key=True, autoincrement=False)
+    up = Column(BigInteger, nullable=False, default=0)
+    down = Column(BigInteger, nullable=False, default=0)
+    flows = Column(Integer, nullable=False, default=0)
+
+
+class FlowMonitor(Base):
+    __tablename__ = "flow_monitors"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    site = _site_col()
+    name = Column(String(64), nullable=False)
+    enabled = Column(Integer, nullable=False, default=1)
+    proto = Column(Integer)
+    src = Column(String(1024), nullable=False, default="")
+    sport = Column(String(255), nullable=False, default="")
+    dst = Column(String(1024), nullable=False, default="")
+    dport = Column(String(255), nullable=False, default="")
+    created = Column(BigInteger, nullable=False)
+    __table_args__ = (Index("ix_monitors_site", "site"),)
+
+
+class MonitorHour(Base):
+    __tablename__ = "monitor_hour"
+    site = _site_pk()
+    ts = Column(BigInteger, primary_key=True, autoincrement=False)
+    monitor = Column(Integer, primary_key=True, autoincrement=False)
+    up = Column(BigInteger, nullable=False, default=0)
+    down = Column(BigInteger, nullable=False, default=0)
+    flows = Column(Integer, nullable=False, default=0)
+    last = Column(BigInteger)  # 通信明细只保留 31 天，最近活动时间随小时统计保留
+
+
+class MonitorPeerDay(Base):
+    __tablename__ = "monitor_peer_day"
+    site = _site_pk()
+    ts = Column(BigInteger, primary_key=True, autoincrement=False)
+    monitor = Column(Integer, primary_key=True, autoincrement=False)
+    src = Column(String(45), primary_key=True)
+    sport = Column(Integer, primary_key=True, autoincrement=False)
+    dst = Column(String(45), primary_key=True)
+    dport = Column(Integer, primary_key=True, autoincrement=False)
+    proto = Column(Integer, primary_key=True, autoincrement=False)
+    host = Column(String(64))
+    up = Column(BigInteger, nullable=False, default=0)
+    down = Column(BigInteger, nullable=False, default=0)
+    flows = Column(Integer, nullable=False, default=0)
+    last = Column(BigInteger)
+    __table_args__ = (Index("ix_mpeer_monitor_ts", "site", "monitor", "ts"),)
+
+
 class HostDomainDay(Base):
     """每台终端每天访问的域名及字节数（主机详情 "最近访问域名"、未识别域名 Top）。"""
     __tablename__ = "host_domain_day"

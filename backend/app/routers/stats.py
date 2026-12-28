@@ -51,6 +51,8 @@ def _overview(range, db, ctx):
     now = int(time.time())
     return {
         "totals": stats.totals3(db),
+        "ipver": stats.ipver(db, start, end),
+        "ipver_trend": stats.ipver_trend(db, _trend_gran(range), start, end),
         "range_total": stats.total(db, start, end),
         "rate": {"flow_up": ctx.engine.total_rate[0], "flow_down": ctx.engine.total_rate[1],
                  "wan_up": poller.wan_rate[0], "wan_down": poller.wan_rate[1]},

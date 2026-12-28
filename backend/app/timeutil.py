@@ -24,6 +24,12 @@ def day_bucket(ts: float) -> int:
     return int(d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
 
 
+def local_hour(ts: float) -> int:
+    """从当地零点起每小时一桶，半小时时区也不会跨到前一天。"""
+    day = day_bucket(ts)
+    return day + (int(ts) - day) // 3600 * 3600
+
+
 def range_bounds(rng: str, now: float | None = None) -> tuple[int, int]:
     """返回 [start, end) 的 epoch 秒。rng: today | yesterday | week | month | last7 | last30。"""
     now = now or time.time()
