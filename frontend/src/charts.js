@@ -5,7 +5,7 @@
 import { bytes, countryName, groupHex, groupName, pct, rate } from './format.js'
 import { i18n } from './i18n/index.js'
 
-const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+export const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
 const t = (k, p) => i18n.global.t(k, p)
 const FONT = '"Barlow Semi Condensed", "Barlow", "PingFang SC", "Microsoft YaHei", sans-serif'
 const STEP = { minute: 60, hour: 3600, day: 86400 }
@@ -254,7 +254,7 @@ export function treemapOption(items) {
   }
 }
 
-export function pieOption(items, { legend = true, narrow = false } = {}) {
+export function pieOption(items, { legend = true, narrow = false, donut = false, formatValue = bytes } = {}) {
   const sum = items.reduce((a, x) => a + x.value, 0) || 1
   const share = new Map(items.map(x => [x.name, pct(x.value / sum, 1)]))
   return {
@@ -262,7 +262,7 @@ export function pieOption(items, { legend = true, narrow = false } = {}) {
     tooltip: tooltip({
       trigger: 'item',
       formatter: p => {
-        return `<div style="display:flex;align-items:center;gap:10px">${p.marker}<span>${p.name}</span><b style="margin-left:14px">${bytes(p.value)}</b><span style="color:${css('--muted')}">${pct(p.value / sum)}</span></div>`
+        return `<div style="display:flex;align-items:center;gap:10px">${p.marker}<span>${p.name}</span><b style="margin-left:14px">${formatValue(p.value)}</b><span style="color:${css('--muted')}">${pct(p.value / sum)}</span></div>`
       },
     }),
     legend: legend ? {
@@ -274,7 +274,7 @@ export function pieOption(items, { legend = true, narrow = false } = {}) {
       ...legendPager(),
     } : undefined,
     series: [{
-      type: 'pie', radius: !legend ? '82%' : narrow ? '58%' : '72%',
+      type: 'pie', radius: donut ? ['55%', '88%'] : !legend ? '82%' : narrow ? '58%' : '72%',
       center: !legend ? ['50%', '50%'] : narrow ? ['50%', '36%'] : ['36%', '52%'], startAngle: 90,
       label: { show: false }, labelLine: { show: false },
       itemStyle: { borderColor: css('--panel'), borderWidth: 2 },   // 扇区之间留 2px 底色缝

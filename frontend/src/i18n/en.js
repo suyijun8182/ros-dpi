@@ -91,7 +91,7 @@ export default {
     rosOff: 'The RouterOS API is not configured, so router status is unavailable.', newToday: '{n} new today', dhcp: 'DHCP pools', leases: 'Leases',
     poolFree: 'Free addresses', poolSize: 'Pool size', morePools: '{n} more pools', noPool: 'No DHCP pools found.',
     status: 'Network status', statusHint: 'WAN lines, live rate, traffic this period', wanUp: 'Up', wanDown: 'Down',
-    wanLines: '{n} WAN lines', wanType: { pppoe: 'PPPoE', dhcp: 'DHCP', static: 'Static IP' }, appsN: '{n} apps seen ({range}) · {lib} in library', hostsN: '{n} hosts',
+    wanLines: '{n} WAN lines', wanType: { pppoe: 'PPPoE', dhcp: 'DHCP', static: 'Static IP' }, appsN: '{n} apps seen ({range}) · {lib} in library', hostsN: '{n} host | {n} hosts',
     tab: { live: 'Live traffic', trend: 'Traffic trend', online: 'Online hosts' }, mixHint: 'App groups → categories, {n} apps', realtimeHint: 'Per-minute average rate', viaWan: 'from WAN port {name}', viaFlow: 'from collected flows',
   },
   hosts: {
@@ -99,7 +99,13 @@ export default {
     ipv6Hint: 'Today’s IPv6 traffic and its share of traffic with a known IP version',
     lastSeen: 'Last seen', ip: 'IP address', mac: 'MAC address', hostname: 'Hostname', alias: 'Alias',
     aliasPlaceholder: 'Give this device a name', rename: 'Rename',
-    tab: { online: 'Online', all: 'All hosts', dhcp: 'DHCP leases', names: 'Names' },
+    tab: { online: 'Online', all: 'All hosts', ipver: 'IPv4 / IPv6', dhcp: 'DHCP leases', names: 'Names' },
+    ipver: {
+      title: 'IPv4 / IPv6 comparison', traffic: 'IPv4 vs. IPv6 traffic', stacks: 'Dual-stack hosts',
+      only4: 'IPv4 only', dual: 'Dual stack', only6: 'IPv6 only',
+      hosts: 'Hosts using IPv6', share: 'IPv6 traffic share', totalDown: 'Total IPv6 download', totalUp: 'Total IPv6 upload',
+      host: 'Host', family: 'IP family', down: 'Download', up: 'Upload', ratio: 'IPv6 share',
+    },
     info: { online: 'Hosts with traffic in the last 5 minutes, with session time and live rate.', all: 'Every host seen so far, including offline ones.', dhcp: 'From the RouterOS DHCP server: usage of each pool and all leases.' },
     list: 'Hosts', uptime: 'Online for', conns: 'Connections', connsHint: 'Connections (flow records) in the last minute', poolUse: '{used} of {size} in use, {free} free',
     leaseList: 'Leases', leaseType: 'Type', leaseStatus: 'Status', expires: 'Expires in', server: 'DHCP server', dynamic: 'Dynamic', static: 'Static',

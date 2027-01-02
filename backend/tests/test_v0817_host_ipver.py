@@ -154,6 +154,61 @@ def test_hosts_api(eng, client, monkeypatch):
                 assert sum(trend[ver][direction]) == detail["ipver"][ver][direction]
 
 
+def test_hosts_ipver_api(eng, client):
+    start = timeutil.day_bucket(time.time())
+    flow(eng, start, size=10, src_mac=A)
+    flow(eng, start, R, L, 443, 51234, 20)
+    flow(eng, start, L6, R6, size=30, src_mac=A)
+    flow(eng, start, R6, L6, 443, 51234, 40)
+    flow(eng, start, "192.168.88.13", R, size=50, src_mac=B)
+    eng.flush(start + 1)
+    with database.session() as db:
+        db.add(HostIPVer(site=eng.site, ts=start, host=B, ver=6, up=0, down=0))
+        db.add(HostIPVer(site=eng.site, ts=start, host="zero", ver=4, up=0, down=0))
+        db.add(HostIPVer(site=eng.site, ts=start, host="IP:::1", ver=6, down=200))
+        db.add(TrafficDay(site=eng.site, ts=start, host="IP:::1", app="web", down=200))
+        db.add(TrafficDay(site=eng.site, ts=start, host="legacy", app="old", up=70))
+        db.commit()
+    response = client.get("/api/hosts-ipver?site=m1")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["hosts"] == {"total": 3, "dual": 1, "v4_only": 1, "v6_only": 1}
+    assert data["unsplit"] == 70
+    rows = data["rows"]
+    assert [r["key"] for r in rows] == ["IP:::1", A, B]
+    assert rows[0]["name"] == rows[0]["ip"] == "::1"
+    assert rows[1]["mac"] == A
+    assert rows[1]["v4"] == {"up": 10, "down": 20, "total": 30}
+    assert rows[1]["v6"] == {"up": 30, "down": 40, "total": 70}
+    assert rows[0]["v4"] == rows[2]["v6"] == {"up": 0, "down": 0, "total": 0}
+    for ver in ("v4", "v6"):
+        assert data[ver] == {k: sum(r[ver][k] for r in rows) for k in ("up", "down", "total")}
+
+
+def test_hosts_ipver_range_and_site(eng, client):
+    yesterday, today = timeutil.range_bounds("yesterday")
+    with database.session() as db:
+        for site, ts, ver, size in (("m1", yesterday, 4, 10), ("m1", today, 6, 20), ("m2", yesterday, 6, 30)):
+            db.add(HostIPVer(site=site, ts=ts, host=A, ver=ver, up=size))
+            db.add(TrafficDay(site=site, ts=ts, host=A, app="web", up=size * 2))
+        db.commit()
+    url = "/api/hosts-ipver"
+    for site, rng, v4, v6 in (("m1", "today", 0, 20), ("m1", "yesterday", 10, 0), ("m2", "yesterday", 0, 30)):
+        data = client.get(url, params={"site": site, "range": rng}).json()
+        assert (data["v4"]["total"], data["v6"]["total"], data["unsplit"]) == (v4, v6, v4 + v6)
+    assert client.get(url + "?site=m2&range=today").json()["rows"] == []
+    assert client.get(url + "?site=m1&range=invalid").status_code == 422
+
+
+def test_hosts_ipver_route_and_auth(client):
+    url = "/api/hosts-ipver?site=m1"
+    response = client.get(url)
+    assert response.status_code == 200
+    assert set(response.json()) == {"hosts", "rows", "v4", "v6", "unsplit"}
+    del client.headers["Authorization"]
+    assert client.get(url).status_code == 401
+
+
 def test_batch_and_upsert(eng):
     start = timeutil.day_bucket(time.time())
     for minute in (1, 2):

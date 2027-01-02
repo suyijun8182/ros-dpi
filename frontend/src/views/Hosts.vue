@@ -1,15 +1,16 @@
 <template>
   <div>
-    <!-- 子标签条：在线终端 / 全部终端 / DHCP 租约 / 命名管理 -->
+    <!-- 终端子标签共用搜索框 -->
     <div class="page-h">
       <div class="seg tabs" role="tablist">
         <button v-for="k in TABS" :key="k" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="setTab(k)">
           {{ t('hosts.tab.' + k) }}<span class="num faint cnt" v-if="counts[k] != null">{{ counts[k] }}</span></button>
       </div>
       <span class="sp" />
-      <input v-if="tab === 'online' || tab === 'all' || tab === 'dhcp'" class="input search" v-model="q" :placeholder="t('hosts.search')" :aria-label="t('hosts.search')" />
+      <input v-if="tab !== 'names'" class="input search" v-model="q" :placeholder="t('hosts.search')" :aria-label="t('hosts.search')" />
     </div>
-    <div v-if="error" class="err">{{ error }}</div>
+    <HostIpver v-if="tab === 'ipver'" :key="siteState.current + ':' + ui.range" :query="q" />
+    <div v-else-if="error" class="err">{{ error }}</div>
 
     <!-- 终端列表 -->
     <div class="panel" v-if="tab === 'online' || tab === 'all'">
@@ -151,7 +152,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import http, { enc, isAdmin, getFresh } from '../api.js'
@@ -159,8 +160,11 @@ import Icon from '../components/Icon.vue'
 import { duration, exportCsv } from '../csv.js'
 import { ago, appName, bytes, catColor, pct, rate } from '../format.js'
 import { usePoll } from '../poll.js'
+import { siteState } from '../site.js'
+import { ui } from '../state.js'
 
-const TABS = ['online', 'all', 'dhcp', 'names']
+const HostIpver = defineAsyncComponent(() => import('../components/HostIpver.vue'))
+const TABS = ['online', 'all', 'ipver', 'dhcp', 'names']
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()

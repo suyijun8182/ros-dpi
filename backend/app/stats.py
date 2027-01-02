@@ -172,24 +172,52 @@ def trend(db, gran: str, start, end, host=None, app=None) -> list[dict]:
             for ts in _buckets(gran, start, end)]
 
 
+def _ipver_bytes(up=0, down=0):
+    return {"up": int(up), "down": int(down), "total": int(up) + int(down)}
+
+
 def ipver(db, start, end, host=None) -> dict:
     t = HostIPVer if host else TrafficIPVer
-    out = {k: {"up": 0, "down": 0, "total": 0} for k in ("v4", "v6")}
+    out = {k: _ipver_bytes() for k in ("v4", "v6")}
     if not host:
         out["since"] = db.scalar(select(func.min(t.ts)))
     q = _where(select(t.ver, func.sum(t.up), func.sum(t.down)), t, start, end, host).group_by(t.ver)
     for ver, up, down in db.execute(q):
-        out[f"v{ver}"] = {"up": int(up), "down": int(down), "total": int(up) + int(down)}
+        out[f"v{ver}"] = _ipver_bytes(up, down)
     return out
 
 
-def ipver_per_host(db, start, end) -> dict[str, dict]:
+def ipver_per_host(db, start, end, *, detailed=False) -> dict[str, dict]:
+    """按终端和版本一次汇总。终端列表只取总量，对比页还需要上下行。"""
     t = HostIPVer
-    q = _where(select(t.host, t.ver, func.sum(t.up) + func.sum(t.down)), t, start, end).group_by(t.host, t.ver)
+    q = _where(select(t.host, t.ver, func.sum(t.up), func.sum(t.down)), t, start, end).group_by(t.host, t.ver)
     out = {}
-    for host, ver, total in db.execute(q):
-        out.setdefault(host, {"v4": 0, "v6": 0})[f"v{ver}"] = int(total)
+    for host, ver, up, down in db.execute(q):
+        if host not in out:
+            out[host] = {k: _ipver_bytes() if detailed else 0 for k in ("v4", "v6")}
+        out[host][f"v{ver}"] = _ipver_bytes(up, down) if detailed else int(up) + int(down)
     return out
+
+
+def hosts_ipver(db, start, end) -> dict:
+    versions = ipver_per_host(db, start, end, detailed=True)
+    meta = host_meta(db, versions)
+    totals = {k: _ipver_bytes() for k in ("v4", "v6")}
+    counts = {"v4_only": 0, "v6_only": 0, "dual": 0}
+    rows = []
+    for key, split in versions.items():
+        v4, v6 = split["v4"]["total"] > 0, split["v6"]["total"] > 0
+        if not (v4 or v6):
+            continue
+        counts["dual" if v4 and v6 else "v4_only" if v4 else "v6_only"] += 1
+        for ver, traffic in totals.items():
+            for field in traffic:
+                traffic[field] += split[ver][field]
+        host = {k: meta[key][k] for k in ("key", "name", "ip", "mac", "online", "dtype")}
+        rows.append({**host, **split})
+    rows.sort(key=lambda r: r["v4"]["total"] + r["v6"]["total"], reverse=True)
+    unsplit = total(db, start, end)["total"] - totals["v4"]["total"] - totals["v6"]["total"]
+    return {**totals, "hosts": {"total": len(rows), **counts}, "rows": rows, "unsplit": max(0, unsplit)}
 
 
 def hourly_trend(rows, gran, start, end) -> list[dict]:

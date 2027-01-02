@@ -102,6 +102,11 @@ def _hosts(db):
     return rows
 
 
+@router.get("/hosts-ipver")
+def hosts_ipver(range: str = Query("today", pattern=RANGES), db: Session = Depends(get_db)):
+    return _cached(db, "hosts-ipver", range, lambda: stats.hosts_ipver(db, *_bounds(range)))
+
+
 @router.get("/hosts/{key:path}/detail")
 def host_detail(key: str, range: str = Query("today", pattern=RANGES), db: Session = Depends(get_db),
                 ctx: SiteCtx = Depends(site_ctx)):
