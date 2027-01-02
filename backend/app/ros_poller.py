@@ -9,9 +9,11 @@ from collections import deque
 import httpx
 
 from app.config import get_settings
+from app.engine import ZERO_MAC
 
 settings_lock = threading.Lock()  # 串行化网页保存与数据库就绪时的配置加载
 ROS_KEYS = ("ros_url", "ros_user", "ros_password", "ros_verify_tls")
+MISSING_USER = "请填写 RouterOS 用户名"
 
 
 def effective(db_values: dict, env: bool = True) -> dict:
@@ -20,6 +22,7 @@ def effective(db_values: dict, env: bool = True) -> dict:
     blank = {"ros_url": "", "ros_user": "", "ros_password": "", "ros_verify_tls": False}
     cfg = {k: db_values[k] if db_values.get(k) is not None else (getattr(settings, k) if env else blank[k])
            for k in ROS_KEYS}
+    cfg["ros_user"] = cfg["ros_user"].strip()
     if db_values.get("ros_verify_tls") is not None:
         cfg["ros_verify_tls"] = db_values["ros_verify_tls"] == "1"
     cfg["source"] = "web" if db_values.get("ros_url") is not None else ("env" if cfg["ros_url"] else "none")
@@ -39,6 +42,21 @@ def _global_v6(addr: str | None) -> bool:
     except ValueError:
         return False
     return a.version == 6 and a.is_global
+
+
+def _mac(row):
+    for key in ("mac-address", "active-mac-address"):
+        mac = row.get(key)
+        if mac and mac != ZERO_MAC:
+            return mac.upper()
+    return ""
+
+
+def _rule_kind(r):
+    if r.get("src-port") == "53":
+        return "dns"
+    return "sni" if "443" in (r.get("dst-port") or "") else "other"
+
 
 class RosPoller:
     def __init__(self, engine):
@@ -72,6 +90,7 @@ class RosPoller:
         # 实时流量：WAN 口计数器采样（ts, 上行 B/s, 下行 B/s），保留最近 1 小时
         self.samples: deque = deque(maxlen=1440)
         self.mangle: list[dict] = []        # 接入自检用：RouterOS 的 mangle 规则（只读）
+        self._sni_hits = (None, None)
         self.ip_settings: dict = {}
         self.filter_rules: list[dict] | None = None   # /ip/firewall/filter（看 FastTrack 规则有没有限定 connection-bytes）
         self.filter6_rules: list[dict] = []            # /ipv6/firewall/filter（ROS 7.18 起 IPv6 也能 FastTrack）
@@ -88,9 +107,11 @@ class RosPoller:
     def configure(self, url, user, password, verify_tls, *, source=None) -> bool:
         with self._lock:
             self.source = source or ("web" if url else "none")
-            connection = (url, user, password, verify_tls)
+            connection = (url, user.strip(), password, verify_tls)
             if connection == self._connection():
                 return False
+            if url != self.url:
+                self.engine.wan_ips = frozenset()
             self.url, self.user, self.password, self.verify_tls = connection
             self._generation += 1
             self._reset()
@@ -106,6 +127,9 @@ class RosPoller:
                             verify=tls, timeout=timeout, follow_redirects=False, trust_env=False)
 
     def probe(self, url, user, password, verify_tls) -> dict:
+        user = user.strip()
+        if not user:
+            return {"ok": False, "error": MISSING_USER}
         try:
             with self._client(url, user, password, verify_tls, timeout=8.0) as c:
                 ident = self._get(c, "/system/identity")
@@ -130,13 +154,17 @@ class RosPoller:
         # 注意：httpx 的 raise_for_status() 成功时返回响应对象本身，不能写成 `raise_for_status() or r.json()`
         r = c.get(path)
         r.raise_for_status()
-        # RouterOS 原样返回客户端上报的 host-name 等字节，可能是 GBK 等非法 UTF-8；
-        # 坏字节替换成 U+FFFD，别让一台设备把整个轮询搞挂
-        return json.loads(r.content.decode("utf-8", "replace"))
+        try:
+            return _ros_json(r)
+        except json.JSONDecodeError:
+            raise httpx.DecodingError("Invalid RouterOS JSON", request=r.request) from None
 
     def poll(self):
         with self._lock:
             if not self.enabled:
+                return
+            if not self.user:
+                self.ok, self.error, self.last_poll = False, MISSING_USER, int(time.time())
                 return
             connection, generation = self._connection(), self._generation
         try:
@@ -154,8 +182,9 @@ class RosPoller:
                 try:
                     nb6 = self._get(c, "/ipv6/neighbor")
                     addrs6 = self._get(c, "/ipv6/address")
+                    routes6 = self._opt(c, "/ipv6/route?dst-address=::/0") if addrs6 else []
                 except httpx.HTTPError:
-                    nb6, addrs6 = [], []  # IPv6 包未启用
+                    nb6, addrs6, routes6 = [], [], []  # IPv6 包未启用或读不到，不影响其他数据
                 extra = {k: self._opt(c, path) for k, path in (
                     ("pools", "/ip/pool"), ("servers", "/ip/dhcp-server"), ("dhcpc", "/ip/dhcp-client"),
                     ("pppoe", "/interface/pppoe-client"), ("mangle", "/ip/firewall/mangle"),
@@ -175,7 +204,12 @@ class RosPoller:
                 self.filter6_rules = extra["filter6"] if isinstance(extra["filter6"], list) else []
                 self.has_ipv6 = any(_global_v6(a.get("address")) and a.get("disabled") != "true"
                                     for a in addrs6 or [])
+                # 按轮询比较，避免健康指数和设置页反复调用 check() 消耗同一次增量。
+                hits = [int(r.get("packets") or 0) for r in self.mangle if r.get("action") == "sniff-tzsp"
+                        and _rule_kind(r) == "sni" and r.get("disabled") != "true"]
                 # 全部成功后再更新展示用的状态，失败时保留上一次的结果
+                self.engine.wan_ips = self._wan_ips(ifaces, addrs, addrs6, extra["pppoe"] or [], routes6)
+                self._sni_hits = self._sni_hits[1], sum(hits) if hits else None
                 self.identity = ident.get("name", "") if isinstance(ident, dict) else ""
                 self.resource = resource if isinstance(resource, dict) else {}
                 self.ok, self.error = True, ""
@@ -189,6 +223,22 @@ class RosPoller:
                 print(f"[ros] 轮询失败：{self.error}", flush=True)
                 self.last_poll = int(time.time())
 
+    def _wan_ips(self, ifaces, addrs, addrs6, pppoe, routes6):
+        names = {w["name"] for w in self.wans}
+        # 纯 IPv6 出口和没有 IPv4 默认路由的拨号口不一定在速率统计里。
+        names.update(_default_route_iface([r]) for r in routes6 if (r.get("routing-table") or "main") == "main")
+        names.update(p.get("name") for p in pppoe if p.get("name"))
+        names.difference_update(i.get("name") for i in ifaces + pppoe if i.get("disabled") in ("true", True))
+        ips = set()
+        for a in addrs + addrs6:
+            if a.get("interface") not in names or a.get("disabled") in ("true", True):
+                continue
+            try:
+                ips.add(str(ipaddress.ip_interface(a.get("address", "")).ip))
+            except ValueError:
+                continue
+        return frozenset(ips)
+
     def _apply(self, ifaces, arp, leases, addrs, routes, nb6, addrs6):
         self.interfaces = [
             {"name": i.get("name"), "type": i.get("type"), "running": i.get("running") == "true",
@@ -197,16 +247,15 @@ class RosPoller:
         ]
         self.wan_name = self.wan_override or self.env_wan or _default_route_iface(routes)
         ip2mac: dict[str, str] = {}
-        for a in arp:
-            if a.get("mac-address") and a.get("address"):
-                ip2mac[a["address"]] = a["mac-address"].upper()
-        for n in nb6:
-            if n.get("mac-address") and n.get("address"):
-                ip2mac[n["address"]] = n["mac-address"].upper()
+        for entries in (arp, nb6):
+            for a in entries:
+                mac = _mac(a)
+                if mac and a.get("address"):
+                    ip2mac[a["address"]] = mac
         names: dict[str, str] = {}
         self.leases = {}
         for le in leases:
-            mac = (le.get("mac-address") or le.get("active-mac-address") or "").upper()
+            mac = _mac(le)
             if not mac:
                 continue
             ip = le.get("active-address") or le.get("address")
@@ -320,7 +369,7 @@ class RosPoller:
                        "size": pool_size.get(sv.get("address-pool"), 0), "used": used.get(sv.get("name"), 0)}
                       for sv in servers]
         self.lease_list = [{
-            "address": le.get("active-address") or le.get("address"), "mac": (le.get("mac-address") or "").upper(),
+            "address": le.get("active-address") or le.get("address"), "mac": _mac(le),
             "host_name": le.get("host-name") or le.get("active-host-name") or "", "comment": le.get("comment") or "",
             "server": le.get("server") or "", "status": le.get("status") or "",
             "dynamic": le.get("dynamic") == "true", "expires_after": le.get("expires-after") or "",
@@ -330,7 +379,7 @@ class RosPoller:
     def sample(self):
         """只读一次接口计数，算出所有 WAN 线路的合计速率（比 poll 轻得多，可以几秒一次）"""
         with self._lock:
-            if not self.enabled:
+            if not self.enabled or not self.user:
                 return
             connection, generation = self._connection(), self._generation
             names = [w["name"] for w in self.wans] or ([self.wan_name] if self.wan_name else [])
@@ -374,16 +423,15 @@ class RosPoller:
         if not self.enabled or not self.ok:
             return {"checked": False, "rules": [], "issues": []}
         sniff = [r for r in self.mangle if r.get("action") == "sniff-tzsp"]
-        kind_of = lambda r: "dns" if r.get("src-port") == "53" else "sni" if "443" in (r.get("dst-port") or "") else "other"
         # 参照：ROS-DPI 已经收到 DNS 应答时，DNS 规则的目标地址和端口就是对的（端口映射可能不是 37008:37008）；
         # 否则退回和本机监听端口比较
         dns_ok = self.engine.stats.get("dns_answers", 0) > 0
         ref = next(((r.get("sniff-target"), int(r.get("sniff-target-port") or 37008)) for r in sniff
-                    if kind_of(r) == "dns" and r.get("disabled") != "true"), None) if dns_ok else None
+                    if _rule_kind(r) == "dns" and r.get("disabled") != "true"), None) if dns_ok else None
         port = ref[1] if ref else get_settings().tzsp_port
         rules, issues = [], []
         for r in sniff:
-            kind = kind_of(r)
+            kind = _rule_kind(r)
             probs = []
             if r.get("disabled") == "true":
                 probs.append("disabled")
@@ -420,6 +468,13 @@ class RosPoller:
         if any(r.get("action") == "fasttrack-connection" and r.get("disabled") != "true" and not r.get("connection-bytes")
                for r in self.filter6_rules):
             issues.append("fasttrack6")
+        previous, packets = self._sni_hits
+        if (previous is not None and packets is not None and packets >= 200 and packets > previous
+                and not {"no_sni", "rule_problem", "fasttrack", "fasttrack6"}.intersection(issues)):
+            now, stats = time.time(), self.engine.stats
+            if now - self.engine.started_at > 600 and (
+                    stats["sni_tls"] + stats["sni_quic"] == 0 or now - stats["last_sni"] > 600):
+                issues.append("sni_no_data")
         return {"checked": True, "port": port, "target": ref[0] if ref else None, "rules": rules, "issues": issues,
                 "fasttrack": fasttrack, "fasttrack_limited": fasttrack and ft_limited}
 
@@ -446,6 +501,9 @@ def _cert_verification_failed(error: BaseException | None) -> bool:
 
 def _explain(e: Exception) -> str:
     """常见错误翻译成可操作的提示。"""
+    if isinstance(e, httpx.DecodingError):
+        return ("该地址返回的不是 RouterOS REST 数据，可能指向其他设备、WebFig 或代理登录页。"
+                f"请检查地址和端口，确认 RouterOS 为 7.1+；请求：GET {e.request.url.path}")
     if isinstance(e, httpx.HTTPStatusError):
         code = e.response.status_code
         # 只显示路径，不回显 URL 中的账号、查询参数或 Authorization。
@@ -473,10 +531,15 @@ def _explain(e: Exception) -> str:
     return f"RouterOS 响应异常（{type(e).__name__}）"
 
 
+def _ros_json(resp: httpx.Response):
+    # RouterOS 可能原样返回 host-name 中的非 UTF-8 字节和备注中的控制字符。
+    return json.loads(resp.content.decode("utf-8", "replace"), strict=False)
+
+
 def _ros_detail(resp: httpx.Response) -> str:
     """RouterOS REST 出错时的响应体形如 {"error":400,"message":"Bad Request","detail":"no such command"}"""
     try:
-        body = resp.json()
+        body = _ros_json(resp)
     except Exception:  # noqa: BLE001  不是 JSON（例如别的 Web 服务的错误页）
         return ""
     if not isinstance(body, dict):

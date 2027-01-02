@@ -263,7 +263,7 @@ def test_slow_poll_cannot_cross_binding_or_overlap(sources, name, monkeypatch):
 
 def test_wan_totals_on_poll_sample_and_line_changes(monkeypatch):
     p = RosPoller(Engine())
-    p.configure("http://router", "", "", False)
+    p.configure("http://router", "u", "", False)
     p.env_wan = ""
     clock = SimpleNamespace(now=100)
     monkeypatch.setattr(ros_poller, "time", SimpleNamespace(time=lambda: clock.now))
@@ -539,7 +539,7 @@ def test_button_waits_for_slow_parallel_polls(sources, monkeypatch):
     def slow():
         entered.set()
         release.wait(5)
-        return []
+        return p.AUDIT, []
 
     monkeypatch.setattr(p, "_fetch", slow)
     fast = Event()

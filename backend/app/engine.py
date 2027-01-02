@@ -26,6 +26,7 @@ from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, 
                         UnmatchedDay)
 
 _ZERO = {"0.0.0.0", "::"}
+ZERO_MAC = "00:00:00:00:00:00"
 ONLINE_SECONDS = 300  # 最近 5 分钟有流量算在线
 SESSION_IDLE = 300    # 实时连接：5 分钟没有新流量就从列表里去掉
 MAX_SESSIONS = 50_000
@@ -131,6 +132,7 @@ class Engine:
     def __init__(self, site: str = DEFAULT_SITE):
         s = get_settings()
         self.site = site
+        self.started_at = time.time()
         self.decoder = FlowDecoder()
         self.dns = DnsMap(matcher=lambda name: self.classifier.match_domain(name))
         self.names = ConnNames()
@@ -151,6 +153,7 @@ class Engine:
             print(f"[engine] COLLECTOR_ALLOWED 无效项：{self.collector_invalid!r}，{action}。"
                   "请用英文逗号分隔 IP 或 CIDR 网段，例如 192.168.88.1,10.0.0.0/24", flush=True)
         self.ros_managed = False   # 配了 ROS 轮询时 IP→MAC 以路由器的 ARP / 租约为准
+        self.wan_ips: frozenset[str] = frozenset()
         self.lan_cidrs_text = s.lan_cidrs
         self.lan_nets = parse_cidrs(s.lan_cidrs)
         self.auto_nets: list = []        # ros_poller 自动发现的 LAN 前缀（主要是 IPv6 公网前缀）
@@ -502,7 +505,9 @@ class Engine:
 
     def host_key(self, ip: str, mac: str | None) -> tuple[str, str | None]:
         m = self.ip2mac.get(ip)
-        if mac and m != mac and (not m or not self.ros_managed):
+        if m == ZERO_MAC:
+            m = None
+        if mac and mac != ZERO_MAC and m != mac and (not m or not self.ros_managed):
             # 没配 ROS 轮询时，靠上行流里的源 MAC 学习 IP→MAC；DHCP 把 IP 换给别的设备后跟着更新
             if not m and len(self.ip2mac) >= 200_000:
                 self.ip2mac.pop(next(iter(self.ip2mac)))
@@ -530,7 +535,10 @@ class Engine:
                 return None
         except ValueError:
             pass
-        src_lan, dst_lan = self.is_lan(src), self.is_lan(dst)
+        # 双重 NAT 下 WAN 地址也可能落在 LAN 网段内，只排除路由器自己的地址。
+        wan = self.wan_ips
+        src_lan = src not in wan and self.is_lan(src)
+        dst_lan = dst not in wan and self.is_lan(dst)
         mac = None
         if src_lan and not dst_lan:
             direction, host_ip, remote, rport, hport = "up", src, dst, r.get("dport", 0), r.get("sport", 0)
@@ -538,7 +546,7 @@ class Engine:
         elif dst_lan and not src_lan:
             # 下行包在 WAN 口入方向采集，记录里的 MAC 是路由器自己的，不能用
             direction, host_ip, remote, rport, hport = "down", dst, src, r.get("sport", 0), r.get("dport", 0)
-        elif not src_lan and not dst_lan and self.is_lan(post_dst):
+        elif not src_lan and not dst_lan and post_dst not in wan and self.is_lan(post_dst):
             # WAN 入方向、记录的是 DNAT 前地址：用 post-NAT 目的地址找终端（端口也是 NAT 前的，只能按终端查）
             direction, host_ip, remote, rport, hport = "down", post_dst, src, r.get("sport", 0), r.get("post_dport", -1)
         else:

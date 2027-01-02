@@ -425,6 +425,8 @@ def put_settings(req: SettingsIn, request: Request, background: BackgroundTasks,
     changes = req.model_dump(include=set(ros_poller.ROS_KEYS), exclude_none=True)
     if not changes:
         return _save_settings(req, request, user, db)
+    if req.ros_user is not None:
+        changes["ros_user"] = req.ros_user.strip()
     if req.ros_url is not None:
         if req.ros_url == "":
             changes.update(ros_user="", ros_password="")
@@ -433,8 +435,10 @@ def put_settings(req: SettingsIn, request: Request, background: BackgroundTasks,
     if req.ros_verify_tls is not None:
         changes["ros_verify_tls"] = "1" if req.ros_verify_tls else "0"
     with ros_poller.settings_lock:
+        current = _ros_cfg(db)
+        if changes.get("ros_url", current["ros_url"]) and not changes.get("ros_user", current["ros_user"]):
+            raise HTTPException(400, ros_poller.MISSING_USER)
         if changes.get("ros_url") and not req.ros_password:
-            current = _ros_cfg(db)
             if not _same_origin(changes["ros_url"], current["ros_url"]):
                 raise HTTPException(400, "地址改了，请重新输入密码")
         row = _site_row(db)
@@ -695,11 +699,13 @@ def ros_test(req: RosTestIn | None = None, db: Session = Depends(get_db)):
     if req is not None and req.url is not None:
         url = _ros_url(req.url)
         cfg = _ros_cfg(db)
+        user = req.user.strip() if req.user is not None else cfg["ros_user"]
+        if not user:
+            return {"ok": False, "error": ros_poller.MISSING_USER}
         if not req.password and not _same_origin(url, cfg["ros_url"]):
             return {"ok": False, "error": "地址改了，请重新输入密码再测试"}
-        return site_poller(db).probe(url, req.user if req.user is not None else cfg["ros_user"],
-                            req.password or cfg["ros_password"],
-                            cfg["ros_verify_tls"] if req.verify_tls is None else req.verify_tls)
+        return site_poller(db).probe(url, user, req.password or cfg["ros_password"],
+                                    cfg["ros_verify_tls"] if req.verify_tls is None else req.verify_tls)
     poller = site_poller(db)
     if not poller.enabled:
         raise HTTPException(400, "还没有配置 RouterOS API，请在 系统设置 → RouterOS API 填写")

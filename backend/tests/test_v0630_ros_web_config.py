@@ -193,11 +193,12 @@ def test_trial_uses_saved_password_without_saving(api, monkeypatch, status):
 def test_origin_change_rejected_before_network_or_save(api, monkeypatch, source, new_url, password_fields):
     if source == "env":
         monkeypatch.setattr(get_settings(), "ros_url", "https://live")
+        monkeypatch.setattr(get_settings(), "ros_user", "u")
         monkeypatch.setattr(get_settings(), "ros_password", "saved-password")
         _apply_saved()
     else:
         monkeypatch.setattr(poller, "poll", lambda: None)
-        assert api.put("/api/settings", json={"ros_url": "https://live", "ros_password": "saved-password"}).is_success
+        assert api.put("/api/settings", json={"ros_url": "https://live", "ros_user": "u", "ros_password": "saved-password"}).is_success
     before = api.get("/api/settings").json()["ros"]
     with monkeypatch.context() as guard:
         guard.setattr(poller, "_client", lambda *a, **kw: pytest.fail("unexpected RouterOS connection"))
@@ -213,7 +214,7 @@ def test_origin_change_rejected_before_network_or_save(api, monkeypatch, source,
 
 def test_same_origin_save_preserves_password(api, monkeypatch):
     monkeypatch.setattr(poller, "poll", lambda: None)
-    assert api.put("/api/settings", json={"ros_url": "http://router/", "ros_password": "saved"}).is_success
+    assert api.put("/api/settings", json={"ros_url": "http://router/", "ros_user": "u", "ros_password": "saved"}).is_success
     assert api.put("/api/settings", json={"ros_url": "http://ROUTER:80/rest"}).is_success
     assert poller.url == "http://ROUTER:80" and poller.password == "saved"
 
@@ -221,7 +222,7 @@ def test_same_origin_save_preserves_password(api, monkeypatch):
 def test_new_origin_uses_explicit_password(api, monkeypatch):
     polls = []
     monkeypatch.setattr(poller, "poll", lambda: polls.append((poller.url, poller.password)))
-    assert api.put("/api/settings", json={"ros_url": "https://live", "ros_password": "old"}).is_success
+    assert api.put("/api/settings", json={"ros_url": "https://live", "ros_user": "u", "ros_password": "old"}).is_success
     target = "https://second"
 
     def client(url, user, password, verify_tls, **kwargs):

@@ -43,7 +43,13 @@ def effective(db_values: dict) -> dict:
     return {k: (db_values.get(k) if db_values.get(k) is not None else getattr(s, k)) or "" for k in KEYS}
 
 
+class _ApiNotFound(Exception):
+    """消息直接显示给用户"""
+
+
 def _err(e: Exception) -> str:
+    if isinstance(e, _ApiNotFound):
+        return str(e)
     if isinstance(e, httpx.HTTPStatusError):
         code = e.response.status_code
         if code == 401:
@@ -221,9 +227,11 @@ class SingboxPoller(_Poller):
 
 
 class MosdnsPoller(_Poller):
-    """读 MosDNS 审计日志（最新的在前），把新出现的应答交给引擎：终端 + IP → 域名"""
+    """读 MosDNS 审计日志或 sbwml stats_api（最新的在前），把新出现的应答交给引擎。"""
 
     PAGE = 500
+    AUDIT = "/api/v2/audit/logs"
+    STATS = "/plugins/stats_collector/api/v1/logs"
 
     def __init__(self, engine):
         self.engine = engine
@@ -233,6 +241,8 @@ class MosdnsPoller(_Poller):
         self.last = 0
         self.answers = 0
         self._mark: tuple[str, str] | None = None  # 上次处理到的 (query_time, trace_id)
+        self._stats_mark: tuple[int, int] | None = None
+        self._api = None
 
     @property
     def enabled(self) -> bool:
@@ -240,20 +250,61 @@ class MosdnsPoller(_Poller):
 
     @_locked
     def configure(self, url: str):
-        url = (url or "").strip().rstrip("/")
+        url = (url or "").strip()
         if url != self.url:
             self._generation += 1
-            self._mark = None
+            self._mark = self._stats_mark = self._api = None
             self.ok, self.error, self.last, self.answers = False, "", 0, 0
         self.url = url
 
     def _fetch(self):
-        r = httpx.get(f"{self.url}/api/v2/audit/logs", params={"limit": self.PAGE, "page": 1},
-                      timeout=8.0, verify=_poll_ssl_context())
-        r.raise_for_status()
-        return (r.json() or {}).get("logs") or []
+        parsed = urlparse(self.url)
+        base = parsed._replace(query="", fragment="").geturl().rstrip("/")
+        plugin = re.search(r"/plugins/[^/]+", parsed.path)
+        if plugin:
+            path = parsed.path[:plugin.end()] + "/api/v1/logs"
+            paths = [(self.STATS, parsed._replace(path=path, query="", fragment="").geturl())]
+        elif base.endswith(self.AUDIT):
+            paths = [(self.AUDIT, base)]
+        else:
+            paths = [(self.AUDIT, base + self.AUDIT), (self.STATS, base + self.STATS)]
+            if self._api == self.STATS:
+                paths.reverse()
+        for api, url in paths:
+            stats = api == self.STATS
+            params = {"limit": self.PAGE, "offset": 0} if stats else {"limit": self.PAGE, "page": 1}
+            r = httpx.get(url, params=params, timeout=8.0, verify=_poll_ssl_context())
+            if r.status_code == 404 and len(paths) == 2:
+                continue
+            r.raise_for_status()
+            return api, (r.json() or {}).get("items" if stats else "logs") or []
+        raise _ApiNotFound(f"{self.AUDIT} 和 {self.STATS} 均返回 404，sbwml 版请开启「API／统计收集」，端口一般为 9091")
 
-    def _consume(self, logs):
+    def _consume(self, data):
+        self._api, logs = data
+        if self._api == self.STATS:
+            self._consume_stats(logs)
+        else:
+            self._consume_audit(logs)
+        self.ok, self.error, self.last = True, "", int(time.time())
+
+    def _consume_stats(self, logs):
+        # 秒数优先，重启后序号可从零开始。时钟回拨时本批不重计，游标仍跟到最新一条。
+        entries = {}
+        for x in logs:
+            try:
+                sec, seq = x["id"].split("-")
+                entries[int(sec), int(seq)] = x
+            except (KeyError, AttributeError, TypeError, ValueError):
+                continue
+        for mark, x in reversed(entries.items()):
+            if (self._stats_mark and mark <= self._stats_mark) or x.get("is_blocked"):
+                continue
+            self._add_answer(x, stats=True)
+        if entries:
+            self._stats_mark = max(entries)
+
+    def _consume_audit(self, logs):
         new = []
         for x in logs:  # 最新的在前，遇到上次处理过的就停
             mark = (x.get("query_time") or "", str(x.get("trace_id") or ""))
@@ -263,18 +314,28 @@ class MosdnsPoller(_Poller):
         if logs:
             self._mark = max((x.get("query_time") or "", str(x.get("trace_id") or "")) for x in logs)
         for x in reversed(new):
+            self._add_answer(x, stats=False)
+
+    def _add_answer(self, x, *, stats):
+        try:
+            client = (x.get("client_ip") or "").strip()
+            name = (x.get("domain" if stats else "query_name") or "").strip().lower().rstrip(".")
             ips, cnames = [], []
             for a in x.get("answers") or []:
                 t, d = a.get("type"), (a.get("data") or "").strip()
                 if t in ("A", "AAAA") and d:
+                    if stats:
+                        d = str(ipaddress.ip_address(d))
+                        if d in ("0.0.0.0", "::", "127.0.0.1", "::1"):
+                            continue
                     ips.append((d, int(a.get("ttl") or 0)))
                 elif t == "CNAME" and d:
                     cnames.append(d.lower().rstrip("."))
-            name = (x.get("query_name") or "").lower().rstrip(".")
-            if ips and name:
-                self.engine.add_dns_answer(x.get("client_ip") or "", name, ips, cnames, source="mosdns")
-                self.answers += 1
-        self.ok, self.error, self.last = True, "", int(time.time())
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return
+        if ips and name:
+            self.engine.add_dns_answer(client, name, ips, cnames, source="mosdns")
+            self.answers += 1
 
     def status(self) -> dict:
         return {"enabled": self.enabled, "url": _no_userinfo(self.url), "ok": self.ok, "error": self.error,
@@ -524,6 +585,8 @@ def bind(slug: str | None):
             p.version = ""
         else:
             p.answers = 0
+            if p is mosdns:
+                p._api = None
     return e
 
 

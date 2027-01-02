@@ -26,7 +26,7 @@ const originChanged = computed(() => {
     return true
   }
 })
-const canConnect = computed(() => isAdmin.value && props.config && !busy.value && form.url &&
+const canConnect = computed(() => isAdmin.value && props.config && !busy.value && form.url && form.user &&
   (!originChanged.value || !!form.password))
 const passwordHint = computed(() => {
   if (originChanged.value) return t('settings.rosPasswordRequired')
@@ -43,6 +43,7 @@ const changes = computed(() => {
 })
 
 async function test() {
+  if (!canConnect.value) return
   busy.value = 'test'
   message.value = ''
   try {
@@ -58,6 +59,7 @@ async function test() {
 }
 
 async function save(body) {
+  if (body.ros_url !== '' && !canConnect.value) return
   busy.value = 'save'
   message.value = ''
   confirmDisable.value = false
@@ -93,7 +95,7 @@ async function save(body) {
           <small v-if="isAdmin" class="faint">{{ t('settings.rosAddressHint') }}</small>
         </label>
         <label>{{ t('login.username') }}
-          <input v-model="form.user" class="input" maxlength="64" :placeholder="isAdmin ? 'rosdpi' : '—'" />
+          <input v-model.trim="form.user" class="input" required maxlength="64" :placeholder="isAdmin ? t('settings.rosUserHint') : '—'" />
         </label>
         <label>{{ t('login.password') }}
           <input v-model="form.password" type="password" class="input" autocomplete="new-password" maxlength="255"
@@ -107,7 +109,8 @@ async function save(body) {
         <button type="button" class="btn sm" :disabled="!canConnect" @click="test">{{ t(busy === 'test' ? 'setup.testing' : 'settings.test') }}</button>
         <button class="btn sm primary" :disabled="!canConnect || !Object.keys(changes).length">{{ t('common.save') }}</button>
         <button v-if="config?.source === 'web' && config.url" type="button" class="btn sm danger" :disabled="!!busy" @click="confirmDisable = true">{{ t('settings.rosDisable') }}</button>
-        <span role="status" :class="failed ? 'err' : 'muted'">{{ message }}</span>
+        <span v-if="config && form.url && !form.user" role="status" class="err">{{ t('settings.rosUserRequired') }}</span>
+        <span v-else role="status" :class="failed ? 'err' : 'muted'">{{ message }}</span>
       </div>
     </form>
     <Modal :open="confirmDisable" :title="t('settings.rosDisableConfirm')" width="400px" @close="confirmDisable = false">
