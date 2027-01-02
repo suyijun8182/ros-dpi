@@ -36,6 +36,7 @@ services:
 
 ## What's new
 
+- **0.8.17** · 每台终端分清 IPv4 / IPv6（新标签页、列表列、终端详情）；支持 sbwml 版 MosDNS；修复用户名未填导致的 HTTP 400、JSONDecodeError、WAN IP 被当成终端；自检可提示 SNI 收不到握手。Per-host IPv4 / IPv6 breakdown; sbwml MosDNS support; fixes for empty RouterOS username, control characters in REST data and the WAN IP shown as a host; new SNI self-check.
 - **0.8.16** · 安全更新：vue-i18n 升级到 11.4.29，界面和功能不变。Security update: vue-i18n 11.4.29, no functional changes.
 - **0.8.15** · 总流量区分 IPv4 / IPv6 上下行；新增自定义监控，可按协议、源 / 目的 IP 和端口统计流量、趋势和通信明细。IPv4 / IPv6 totals are now split, and custom monitors track traffic by protocol, source / destination IP and port.
 - **0.8.14** · 页面大幅提速：再次打开的页面立即显示并在后台更新，修复单台终端日志查询用错索引；首次启动会重建日志索引，数据多时需几分钟。Much faster pages: revisited pages show instantly and refresh in the background, and per-host log queries use the right index; the first start rebuilds a log index and may take a few minutes.
