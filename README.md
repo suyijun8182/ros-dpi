@@ -214,13 +214,16 @@ RouterOS ◀── REST 只读（可选）── 主机名、IP↔MAC、WAN 速�
 
 已有 Nginx 或应用访问日志时，可在「流量流向 → 请求路径」按站点导入 JSONL，按客户端、目标主机和时间查看实际请求。从实时连接点击「查询同期请求」会带入这些筛选条件。导入格式和 Nginx 配置见[请求日志接入说明](docs/plans/URL请求路径审计接入验证.md)。
 
-用了旁路代理或自建 DNS 时，可以把它们接进来补全识别。都在 **系统设置 → 外部数据源** 填写，不填就不启用。
+用了旁路代理或自建 DNS 时，可以把它们接进来补全识别。在 **系统设置 → 外部数据源** 勾选需要的来源，填写地址后保存。取消勾选并保存即可停用，原地址和凭据会保留。
 
 | 来源 | 补上什么 |
 |---|---|
 | **sing-box**（Clash API） | 走代理的流量：哪台终端、哪个域名、多少字节，以及策略组和出口节点 |
 | **MosDNS**（审计 API 或 sbwml stats_api） | 每台终端查了哪个域名、解析出哪些 IP |
-| **LocalDNS**（查询日志 API） | 同上，内网 DNS 用 LocalDNS 时接入 |
+| **OxiDNS** | 启用 `query_recorder` 插件，读取终端的 DNS 应答 |
+| **SmartDNS** | 安装 smartdns-ui 插件，在 smartdns.conf 设置 `audit-enable yes`，实时读取审计日志 |
+| **Technitium DNS** | 安装 Query Logs (Sqlite)，创建可查看应用和日志的 API 令牌 |
+| **LocalDNS**（查询日志 API） | 开启查询日志后，读取每台终端的 DNS 应答 |
 | **AdGuard Home** | 双层 NAT（RouterOS 下面还挂了一台路由器）时，下级终端的 DNS 查询路由器看不到，从 AdGuard Home 的查询日志补上 |
 
 ### 升级
@@ -300,6 +303,10 @@ Linux 一键安装写在 `/etc/ros-dpi.env`，Docker 写在 compose 的 `environ
 | `PROXY_IPS` | 空 | 旁路代理自己的 IP；留空时取 `SINGBOX_URL` 里的地址 |
 | `FAKEIP_CIDRS` | `198.18.0.0/15,fc00::/18` | FakeIP 地址段 |
 | `MOSDNS_URL` | 空 | 支持 MosDNS 审计 API 和 sbwml 的 stats_api。sbwml 版开启「API／统计收集」后填 `http://路由IP:9091`，自定义插件标签时填 `http://路由IP:9091/plugins/<tag>`。 |
+| `LOG_SOURCES` | 未设置 | 多选，以逗号分隔 `singbox,mosdns,oxidns,smartdns,localdns,adguard,technitium`。未设置时按地址启用，空字符串全部停用，网页保存的选择优先 |
+| `OXIDNS_URL` / `OXIDNS_USERNAME` / `OXIDNS_PASSWORD` | 空 | 根地址或带 `/api/plugins/<tag>/records` 的完整地址，默认标签 `query_recorder`，Basic 认证可选 |
+| `SMARTDNS_URL` / `SMARTDNS_USERNAME` / `SMARTDNS_PASSWORD` | 空 | smartdns-ui 地址、登录账号和密码，需开启审计日志 |
+| `TECHNITIUM_URL` / `TECHNITIUM_TOKEN` | 空 | Technitium DNS 地址及 API 令牌，使用 Query Logs (Sqlite) |
 | `LOCALDNS_URL` | 空 | LocalDNS 控制台 API 地址（如 `http://192.168.1.3:9099`） |
 | `ADGUARD_URL` / `ADGUARD_USERNAME` / `ADGUARD_PASSWORD` | 空 | AdGuard Home 地址和账号 |
 
@@ -397,7 +404,7 @@ Instances share anonymous votes (remote IP / domain → app) through the built-i
 
 ### Optional sources
 
-sing-box (Clash API) adds per-host, per-domain byte counts for proxied traffic; MosDNS or LocalDNS adds per-host DNS lookups; AdGuard Home fills in domains behind a second NAT. Configure them under **Settings → External sources**.
+sing-box (Clash API) adds per-host, per-domain byte counts for proxied traffic; MosDNS, OxiDNS, SmartDNS, LocalDNS and Technitium DNS provide per-device DNS lookups, and AdGuard Home fills in domains behind a second NAT. Configure them under **Settings → External sources**.
 MosDNS supports both the audit API and sbwml stats_api. For sbwml, enable the API and statistics collection, then enter `http://router-IP:9091` or `http://router-IP:9091/plugins/<tag>` for a custom tag.
 
 ### Upgrading to 0.7.0

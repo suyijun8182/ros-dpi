@@ -258,10 +258,8 @@ async def lifespan(app: FastAPI):
                   max_instances=1, coalesce=True)
     sched.add_job(_safe(_reconnect, "db-reconnect"), "interval", seconds=30, max_instances=1, coalesce=True)
     # 外部数据源：没配置时 poll() 直接返回
-    sched.add_job(_safe(integrations.singbox.poll, "singbox"), "interval", seconds=5, max_instances=1, coalesce=True)
-    sched.add_job(_safe(integrations.mosdns.poll, "mosdns"), "interval", seconds=5, max_instances=1, coalesce=True)
-    sched.add_job(_safe(integrations.localdns.poll, "localdns"), "interval", seconds=5, max_instances=1, coalesce=True)
-    sched.add_job(_safe(integrations.adguard.poll, "adguard"), "interval", seconds=5, max_instances=1, coalesce=True)
+    for name, poller in integrations.pollers().items():
+        sched.add_job(_safe(poller.poll, name), "interval", seconds=5, max_instances=1, coalesce=True)
     schedule_heavy(_refresh_local, "local-db", "interval", hours=1)
     schedule_heavy(_share_cycle, "share", "interval", minutes=30, next_run_time=started + timedelta(minutes=5))
     # 识别库更新 / 过了零点后的自动重算：指纹没变时开销只有一次设置查询。启动后等 15 分钟再跑第一次，
@@ -309,6 +307,7 @@ async def lifespan(app: FastAPI):
     yield
     if sched.running:
         sched.shutdown(wait=False)   # 不等长任务（历史重算可能跑几分钟）；落库之间由 engine 的落库锁串行
+    integrations.smartdns.configure("", "", "")
     for t in transports:
         t.close()
     from app.capture import capture

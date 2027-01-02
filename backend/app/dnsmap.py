@@ -54,7 +54,7 @@ class DnsMap:
     def __init__(self, max_entries: int = MAX_ENTRIES, matcher=None):
         self.matcher = matcher
         self._d: OrderedDict[str, tuple[str, str | None, int]] = OrderedDict()
-        # 写入方有事件循环线程（嗅探）和调度线程（MosDNS / AdGuard），遍历方有 API 线程池和清理任务：
+        # 写入方有事件循环线程（嗅探）和外部 DNS 日志线程，遍历方有 API 线程池和清理任务：
         # 不加锁时遍历中途被插入会抛 “OrderedDict mutated during iteration”
         self._lock = threading.Lock()
         self.max_entries = max_entries

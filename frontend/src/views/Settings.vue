@@ -101,7 +101,7 @@
       </div>
     </div>
 
-    <!-- 外部数据源：旁路代理 sing-box、内网 DNS MosDNS（可选，地址每个人不同，由用户填写） -->
+    <!-- 外部数据源 -->
     <div class="panel" v-if="s && tab === 'sources'" id="sources">
       <div class="panel-h"><h2>{{ t('sources.title') }}</h2><span class="faint small">{{ t('sources.hint') }}</span></div>
       <div class="panel-b src">
@@ -115,77 +115,56 @@
           </div>
 
           <div class="grp"><h3>{{ t('sources.grpLogs') }}</h3><span class="faint small">{{ t('sources.grpLogsHint') }}</span></div>
-          <div class="src-grid">
-            <section class="src-card">
-              <div class="sec">sing-box / Clash API<span class="sp" />
-                <span class="pill" :class="sourceColors[sourceStates.singbox]">{{ t('sources.' + sourceStates.singbox) }}</span></div>
-              <p class="why" tabindex="0">{{ t('sources.sbWhy') }}</p>
-              <label for="sb-url">{{ t('sources.sbUrl') }}</label>
-              <input id="sb-url" class="input addr" v-model.trim="src.singbox_url" placeholder="http://192.168.1.2:9090" autocomplete="off" />
-              <label for="sb-secret">{{ t('sources.sbSecret') }}</label>
-              <div class="row">
-                <input id="sb-secret" class="input" type="password" v-model="src.singbox_secret" autocomplete="new-password"
-                       :placeholder="s.integrations.has_secret ? t('sources.secretKept') : t('sources.secretNone')" />
-                <button v-if="s.integrations.has_secret" type="button" class="btn sm" @click="clearSecret">{{ t('sources.clearSecret') }}</button>
+          <div class="source-picker">
+            <div v-for="group in sourceGroups" :key="group.label" class="choices" role="group" :aria-label="t('sources.' + group.label)">
+              <b>{{ t('sources.' + group.label) }}</b>
+              <label v-for="item in group.items" :key="item.key">
+                <input type="checkbox" v-model="src.log_sources" :value="item.key" @change="selectionChanged(item.key)" />
+                {{ item.name }}
+                <span v-if="src.log_sources.includes(item.key)" class="source-dot" role="img"
+                      :class="sourceColors[stateOf(item.key)]" :aria-label="t('sources.' + stateOf(item.key))"
+                      :title="t('sources.' + stateOf(item.key))" />
+              </label>
+            </div>
+          </div>
+          <div v-if="removed.length" class="small" role="status">{{ t('sources.disableHint') }}</div>
+          <div v-if="!chosen.length" class="small faint">{{ t('sources.empty') }}</div>
+          <div v-else class="src-grid logs">
+            <section v-for="item in chosen" :key="item.key" class="src-card">
+              <div class="sec">{{ item.name }}<span class="sp" />
+                <span class="pill" :class="sourceColors[stateOf(item.key)]">{{ t('sources.' + stateOf(item.key)) }}</span>
               </div>
-              <label for="sb-ips">{{ t('sources.proxyIps') }}</label>
-              <input id="sb-ips" class="input addr" v-model.trim="src.proxy_ips" :placeholder="s.integrations.proxy_auto ? t('sources.proxyAuto', { ip: s.integrations.proxy_auto }) : '192.168.1.2'" />
-              <div class="hint">{{ t('sources.proxyIpsHint') }}</div>
-              <div class="st" v-if="sys && sys.singbox.enabled">
-                <span>{{ t('settings.last') }} {{ ago(sys.singbox.last) }}</span>
-                <span v-if="sys.singbox.version">{{ sys.singbox.version }}</span>
-                <span>{{ t('sources.conns', { n: sys.singbox.conns }) }}</span>
-                <span>{{ t('sources.counted', { b: bytes(sys.singbox.bytes) }) }}</span>
-                <div class="st-err" v-if="sys.singbox.error">{{ sys.singbox.error }}</div>
-              </div>
-              <div class="st" v-else>{{ t('sources.notSet') }}</div>
-            </section>
-
-            <section class="src-card">
-              <div class="sec">AdGuard Home<span class="sp" />
-                <span class="pill" :class="sourceColors[sourceStates.adguard]">{{ t('sources.' + sourceStates.adguard) }}</span></div>
-              <p class="why" tabindex="0">{{ t('sources.agWhy') }}</p>
-              <label for="ag-url">{{ t('sources.agUrl') }}</label>
-              <input id="ag-url" class="input addr" v-model.trim="src.adguard_url" placeholder="http://192.168.9.2:3000" autocomplete="off" />
-              <label for="ag-user">{{ t('sources.agUser') }}</label>
-              <input id="ag-user" class="input" v-model.trim="src.adguard_username" autocomplete="off" />
-              <label for="ag-password">{{ t('sources.agPassword') }}</label>
-              <input id="ag-password" class="input" type="password" v-model="src.adguard_password" autocomplete="new-password"
-                     :placeholder="s.integrations.has_adguard_password ? t('sources.agKept') : t('sources.agNone')" />
-              <button v-if="s.integrations.has_adguard_password" type="button" class="btn sm clear-password" @click="clearAdguardPassword">{{ t('sources.agClear') }}</button>
-              <div class="hint">{{ t('sources.agHint') }}</div>
-              <div class="st" v-if="sys && sys.adguard && sys.adguard.enabled">
-                <span>{{ t('settings.last') }} {{ ago(sys.adguard.last) }}</span>
-                <span>{{ t('sources.answers', { n: sys.adguard.answers.toLocaleString() }) }}</span>
-                <div class="st-err" v-if="sys.adguard.error">{{ sys.adguard.error }}</div>
-              </div>
-              <div class="st" v-else>{{ t('sources.notSet') }}</div>
-            </section>
-
-            <section class="src-card">
-              <div class="sec">MosDNS<span class="sp" />
-                <span class="pill" :class="sourceColors[sourceStates.mosdns]">{{ t('sources.' + sourceStates.mosdns) }}</span></div>
-              <p class="why" tabindex="0">{{ t('sources.mdWhy') }}</p>
-              <label for="md-url">{{ t('sources.mdUrl') }}</label>
-              <input id="md-url" class="input addr" v-model.trim="src.mosdns_url" placeholder="http://192.168.1.3:9099" autocomplete="off" />
-              <div class="st" v-if="sys && sys.mosdns.enabled">
-                <span>{{ t('settings.last') }} {{ ago(sys.mosdns.last) }}</span>
-                <span>{{ t('sources.answers', { n: sys.mosdns.answers.toLocaleString() }) }}</span>
-                <div class="st-err" v-if="sys.mosdns.error">{{ sys.mosdns.error }}</div>
-              </div>
-              <div class="st" v-else>{{ t('sources.notSet') }}</div>
-            </section>
-
-            <section class="src-card">
-              <div class="sec">LocalDNS<span class="sp" />
-                <span class="pill" :class="sourceColors[sourceStates.localdns]">{{ t('sources.' + sourceStates.localdns) }}</span></div>
-              <p class="why" tabindex="0">{{ t('sources.ldWhy') }}</p>
-              <label for="ld-url">{{ t('sources.ldUrl') }}</label>
-              <input id="ld-url" class="input addr" v-model.trim="src.localdns_url" placeholder="http://192.168.88.248:9099" autocomplete="off" />
-              <div class="st" v-if="sys && sys.localdns && sys.localdns.enabled">
-                <span>{{ t('settings.last') }} {{ ago(sys.localdns.last) }}</span>
-                <span>{{ t('sources.answers', { n: sys.localdns.answers.toLocaleString() }) }}</span>
-                <div class="st-err" v-if="sys.localdns.error">{{ sys.localdns.error }}</div>
+              <p class="why">{{ t('sources.' + item.key + 'Why') }}</p>
+              <label :for="item.url">{{ t('sources.' + item.key + 'Url') }}</label>
+              <input :id="item.url" class="input addr" v-model.trim="src[item.url]" :placeholder="item.example" autocomplete="off" />
+              <template v-if="item.user">
+                <label :for="item.user">{{ t(item.key === 'smartdns' ? 'sources.username' : 'sources.agUser') }}</label>
+                <input :id="item.user" class="input" v-model.trim="src[item.user]" autocomplete="off" />
+              </template>
+              <template v-if="item.secret">
+                <label :for="item.secret">{{ t('sources.' + item.secretLabel) }}</label>
+                <div class="row">
+                  <input :id="item.secret" class="input" type="password" v-model="src[item.secret]" autocomplete="new-password"
+                         :placeholder="s.integrations[item.has] ? t('sources.secretKept') : ''" />
+                  <button v-if="s.integrations[item.has]" type="button" class="btn sm" @click="clearSecret(item)">
+                    {{ t(item.secretLabel === 'agPassword' ? 'sources.agClear' : 'sources.clearSecret') }}
+                  </button>
+                </div>
+              </template>
+              <template v-if="item.key === 'singbox'">
+                <label for="sb-ips">{{ t('sources.proxyIps') }}</label>
+                <input id="sb-ips" class="input addr" v-model.trim="src.proxy_ips" :placeholder="s.integrations.proxy_auto ? t('sources.proxyAuto', { ip: s.integrations.proxy_auto }) : '192.168.1.2'" />
+                <div class="hint">{{ t('sources.proxyIpsHint') }}</div>
+              </template>
+              <div class="st" v-if="sys?.[item.key]?.enabled">
+                <span>{{ t('settings.last') }} {{ ago(sys[item.key].last) }}</span>
+                <template v-if="item.key === 'singbox'">
+                  <span v-if="sys.singbox.version">{{ sys.singbox.version }}</span>
+                  <span>{{ t('sources.conns', { n: sys.singbox.conns }) }}</span>
+                  <span>{{ t('sources.counted', { b: bytes(sys.singbox.bytes) }) }}</span>
+                </template>
+                <span v-else>{{ t('sources.answers', { n: sys[item.key].answers.toLocaleString() }) }}</span>
+                <div class="st-err" v-if="sys[item.key].error">{{ sys[item.key].error }}</div>
               </div>
               <div class="st" v-else>{{ t('sources.notSet') }}</div>
             </section>
@@ -241,7 +220,7 @@
           </div>
 
           <div class="acts">
-            <span class="err" v-if="srcErr">{{ srcErr }}</span><span class="sp" />
+            <span class="err" role="alert" v-if="srcErr">{{ srcErr }}</span><span class="sp" />
             <button type="button" class="btn" @click="testSources" :disabled="testing">{{ testing ? t('setup.testing') : t('settings.test') }}</button>
             <button class="btn primary">{{ srcSaved ? t('common.saved') : t('common.save') }}</button>
           </div>
@@ -375,10 +354,24 @@ watch(() => route.hash === '#ros-api' && tab.value === 'status' && !!sys.value, 
 }, { flush: 'post' })
 const setTab = k => router.replace({ query: k === 'status' ? {} : { tab: k } })
 const testing = ref(false)
+const sourceItems = [
+  { key: 'singbox', name: 'sing-box', example: 'http://192.168.1.2:9090', secret: 'singbox_secret', secretLabel: 'sbSecret', has: 'has_secret' },
+  { key: 'mosdns', name: 'MosDNS', example: 'http://192.168.1.3:9099' },
+  { key: 'oxidns', name: 'OxiDNS', example: 'http://192.168.1.4:9088', user: 'oxidns_username', secret: 'oxidns_password' },
+  { key: 'smartdns', name: 'SmartDNS', example: 'http://192.168.1.5:6080', user: 'smartdns_username', secret: 'smartdns_password' },
+  { key: 'localdns', name: 'LocalDNS', example: 'http://192.168.88.248:9099' },
+  { key: 'adguard', name: 'AdGuard Home', example: 'http://192.168.9.2:3000', user: 'adguard_username', secret: 'adguard_password' },
+  { key: 'technitium', name: 'Technitium DNS', example: 'http://192.168.1.6:5380', secret: 'technitium_token', secretLabel: 'apiToken' },
+].map(item => ({ url: item.key + '_url', has: 'has_' + item.secret, secretLabel: 'agPassword', ...item }))
+const sourceGroups = [
+  { label: 'proxyGroup', items: sourceItems.slice(0, 1) },
+  { label: 'dnsGroup', items: sourceItems.slice(1) },
+]
+const stateOf = key => sourceStates.value[key] === 'off' ? 'checking' : sourceStates.value[key]
 const sourceColors = { off: 'grey', checking: 'grey', connected: 'ok', failed: 'bad' }
 const sourceStates = computed(() => {
   const states = {}
-  for (const key of ['singbox', 'mosdns', 'adguard', 'localdns']) {
+  for (const { key } of sourceItems) {
     const source = sys.value?.[key]
     states[key] = !source?.enabled ? 'off' : source.error ? 'failed' : source.ok ? 'connected' : 'checking'
   }
@@ -428,26 +421,46 @@ onMounted(() => {
 })
 
 // ---------- 外部数据源 ----------
-const src = reactive({ singbox_url: '', singbox_secret: '', proxy_ips: '', mosdns_url: '', localdns_url: '', integrations_site: 'default', adguard_url: '', adguard_username: '', adguard_password: '', share_enabled: true, share_hub_url: '' })
+const src = reactive({ log_sources: [] })
+const chosen = computed(() => sourceItems.filter(item => src.log_sources.includes(item.key)))
+const removed = ref([])
 const deploys = ref(null)
 const srcErr = ref('')
 const srcSaved = ref(false)
+function selectionChanged(key) {
+  srcErr.value = ''
+  srcSaved.value = false
+  if (src.log_sources.includes(key)) removed.value = removed.value.filter(k => k !== key)
+  else removed.value.push(key)
+}
 function fillSources() {
   const i = s.value.integrations
-  Object.assign(src, { singbox_url: i.singbox_url, singbox_secret: '', proxy_ips: i.proxy_ips, mosdns_url: i.mosdns_url, localdns_url: i.localdns_url || '', integrations_site: i.site || 'default',
-                       adguard_url: i.adguard_url, adguard_username: i.adguard_username, adguard_password: '',
+  removed.value = []
+  Object.assign(src, { log_sources: [...i.log_sources], proxy_ips: i.proxy_ips, integrations_site: i.site || 'default',
                        share_enabled: !!s.value.share_enabled, share_hub_url: s.value.share_hub_url || '' })
+  for (const item of sourceItems) {
+    src[item.url] = i[item.url] || ''
+    if (item.user) src[item.user] = i[item.user] || ''
+    if (item.secret) src[item.secret] = ''
+  }
 }
 async function saveSources() {
   srcErr.value = ''
+  const body = { log_sources: src.log_sources, share_enabled: src.share_enabled, share_hub_url: src.share_hub_url }
+  if (siteState.multi) body.integrations_site = src.integrations_site
+  // 收起的卡片不提交，保留原来的地址和凭据。
+  for (const item of chosen.value) {
+    if (!src[item.url]) {
+      srcErr.value = t('sources.needUrl', { name: item.name })
+      document.getElementById(item.url)?.focus()
+      return
+    }
+    body[item.url] = src[item.url]
+    if (item.key === 'singbox') body.proxy_ips = src.proxy_ips
+    if (item.user) body[item.user] = src[item.user]
+    if (item.secret && src[item.secret]) body[item.secret] = src[item.secret]
+  }
   try {
-    // 密钥留空表示不修改；要清除用“清除密钥/密码”按钮
-    const body = { singbox_url: src.singbox_url, proxy_ips: src.proxy_ips, mosdns_url: src.mosdns_url, localdns_url: src.localdns_url,
-                   ...(siteState.multi ? { integrations_site: src.integrations_site } : {}),
-                   adguard_url: src.adguard_url, adguard_username: src.adguard_username,
-                   share_enabled: src.share_enabled, share_hub_url: src.share_hub_url }
-    if (src.singbox_secret) body.singbox_secret = src.singbox_secret
-    if (src.adguard_password) body.adguard_password = src.adguard_password
     s.value = await http.put('/settings', body)
     fillSources()
     srcSaved.value = true
@@ -456,11 +469,12 @@ async function saveSources() {
     setTimeout(loadDeploys, 3000)   // 打开共享开关后后台立刻同步一轮，稍后刷新状态
   } catch (e) { srcErr.value = e.message }
 }
-async function clearSecret() {
-  try { s.value = await http.put('/settings', { singbox_secret: '' }); fillSources() } catch (e) { srcErr.value = e.message }
-}
-async function clearAdguardPassword() {
-  try { s.value = await http.put('/settings', { adguard_password: '' }); fillSources() } catch (e) { srcErr.value = e.message }
+async function clearSecret(item) {
+  try {
+    s.value = await http.put('/settings', { [item.secret]: '' })
+    src[item.secret] = ''
+    await loadSys()
+  } catch (e) { srcErr.value = e.message }
 }
 async function testSources() {
   testing.value = true
@@ -676,7 +690,21 @@ async function copy() {
 .src-card .hint { font-size: 12px; color: var(--faint); line-height: 1.5; }
 .src-card .row { display: flex; gap: 8px; }
 .src-card .row .input { flex: 1; min-width: 0; }
-.src-card .clear-password { align-self: flex-start; }
+.source-picker, .choices, .choices label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.source-picker { gap: 8px 24px; font-size: 13px; }
+.choices b { color: var(--muted); }
+.choices label { gap: 6px; cursor: pointer; min-height: 32px; }
+.choices input { accent-color: var(--accent); margin: 0; }
+.choices input:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.source-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.source-dot.ok { background: var(--ok); }
+.source-dot.bad { background: var(--bad); }
+.logs .why { display: block; }
+.logs .src-card { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .choices { width: 100%; }
+  .choices b { flex-basis: 100%; }
+}
 .src-card .chk { display: flex; gap: 6px; align-items: center; cursor: pointer; color: var(--ink); }
 /* 状态行固定在卡片底部，左右卡片对齐 */
 .src-card .st { margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-wrap: wrap; gap: 4px 14px;

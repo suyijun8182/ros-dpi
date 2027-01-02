@@ -290,6 +290,15 @@ class SettingsIn(BaseModel):
     adguard_url: str | None = Field(None, max_length=255)
     adguard_username: str | None = Field(None, max_length=255)
     adguard_password: str | None = Field(None, max_length=255)
+    log_sources: list[str] | str | None = None
+    oxidns_url: str | None = Field(None, max_length=255)
+    oxidns_username: str | None = Field(None, max_length=255)
+    oxidns_password: str | None = Field(None, max_length=255)
+    smartdns_url: str | None = Field(None, max_length=255)
+    smartdns_username: str | None = Field(None, max_length=255)
+    smartdns_password: str | None = Field(None, max_length=255)
+    technitium_url: str | None = Field(None, max_length=255)
+    technitium_token: str | None = Field(None, max_length=512)
     rules_auto_update: bool | None = None
     app_auto_update: bool | None = None   # Linux 二进制部署的程序自动更新
     share_enabled: bool | None = None
@@ -326,7 +335,7 @@ def _ros_cfg(db) -> dict:
     return ros_poller.effective(_ros_values(db), env=site_of(db) == DEFAULT_SITE)
 
 
-def _ros_url(value: str) -> str:
+def _http_url(value: str, source: str) -> str:
     url = value.strip()
     try:
         parts = urlsplit(url)
@@ -339,8 +348,12 @@ def _ros_url(value: str) -> str:
         if "?" in url or "#" in url or "\\" in url or any(c.isspace() or ord(c) < 32 for c in url):
             raise ValueError
     except ValueError:
-        raise HTTPException(400, "请输入有效的 http:// 或 https:// RouterOS 地址，不要带查询参数或片段")
-    return url.rstrip("/").removesuffix("/rest").rstrip("/")
+        raise HTTPException(400, f"请输入有效的 http:// 或 https:// {source} 地址，不要带查询参数或片段")
+    return url
+
+
+def _ros_url(value: str) -> str:
+    return _http_url(value, "RouterOS").rstrip("/").removesuffix("/rest").rstrip("/")
 
 
 def _same_origin(a: str, b: str) -> bool:
@@ -392,10 +405,11 @@ def get_settings_api(db: Session = Depends(get_db)):
 def _integrations(db):
     saved = {k: _get(db, k, None) for k in integrations.KEYS}
     cfg = integrations.effective(saved)
-    return {"singbox_url": cfg["singbox_url"], "has_secret": bool(cfg["singbox_secret"]), "proxy_ips": cfg["proxy_ips"],
-            "mosdns_url": cfg["mosdns_url"], "localdns_url": cfg["localdns_url"],
-            "adguard_url": cfg["adguard_url"], "adguard_username": cfg["adguard_username"],
-            "has_adguard_password": bool(cfg["adguard_password"]),
+    public = {k: integrations._no_userinfo(v) if k.endswith("_url") else v
+              for k, v in cfg.items() if k not in integrations.SECRETS.values()}
+    for key in integrations.SECRETS.values():
+        public["has_secret" if key == "singbox_secret" else "has_" + key] = bool(cfg[key])
+    return {**public,
             "site": _get(db, integrations.SITE_KEY, DEFAULT_SITE) or DEFAULT_SITE,
             "proxy_auto": integrations.singbox.host_ip()}
 
@@ -457,7 +471,54 @@ def put_settings(req: SettingsIn, request: Request, background: BackgroundTasks,
     return result
 
 
+def _source_changes(req, db):
+    changes = req.model_dump(include=set(integrations.KEYS), exclude_none=True)
+    if not changes:
+        return {}
+    saved = {k: _get(db, k, None) for k in integrations.KEYS}
+    current = integrations.effective(saved)
+    selected = req.log_sources
+    if selected is not None:
+        if isinstance(selected, str):
+            selected = selected.split(",") if selected else []
+        selected = list(dict.fromkeys(k.strip() for k in selected))
+        if any(k not in integrations.SOURCES for k in selected):
+            raise HTTPException(400, "未知的日志数据源")
+        changes["log_sources"] = ",".join(selected)
+    enabled = current["log_sources"].copy()
+    for name in integrations.SOURCES:
+        key = name + "_url"
+        if key not in changes:
+            continue
+        if current[key] and changes[key].strip() == integrations._no_userinfo(current[key]):
+            url = changes[key] = current[key]   # 页面看到的是去掉账号的地址，原样交回时不能把已存的账号洗掉
+        else:
+            url = changes[key] = _http_url(changes[key], name) if changes[key].strip() else ""
+        if url:
+            secret = integrations.SECRETS.get(name)
+            if secret and current[secret] and secret not in changes and not _same_origin(url, current[key]):
+                raise HTTPException(400, f"{name} 地址改了，请重新输入或清除密码或密钥")
+        # 旧客户端只传地址，显式选择过时同步增删，未选择过则继续按地址推断。
+        if selected is None and (saved["log_sources"] is not None or getattr(get_settings(), "log_sources", None) is not None):
+            if url and name not in enabled:
+                enabled.append(name)
+            elif not url and name in enabled:
+                enabled.remove(name)
+    if enabled != current["log_sources"]:
+        changes["log_sources"] = ",".join(enabled)
+    cfg = integrations.effective({**saved, **changes})
+    for name in selected or []:
+        if not cfg[name + "_url"].strip():
+            raise HTTPException(400, f"请填写 {name} 的地址")
+        if name == "smartdns" and not (cfg["smartdns_username"].strip() and cfg["smartdns_password"]):
+            raise HTTPException(400, "请填写 SmartDNS 账号和密码")
+        if name == "technitium" and not cfg["technitium_token"].strip():
+            raise HTTPException(400, "请填写 Technitium DNS 的 API token")
+    return changes
+
+
 def _save_settings(req, request, user, db):
+    changes = _source_changes(req, db)
     if req.dashboard_title is not None:
         _put(db, "dashboard_title", req.dashboard_title.strip())
     if req.lan_cidrs is not None:
@@ -467,16 +528,9 @@ def _save_settings(req, request, user, db):
             raise HTTPException(400, f"无效网段：{', '.join(bad)}")
         _site_row(db).lan_cidrs = text or None
         site_engine(db).set_lan(text or get_settings().lan_cidrs)
-    changed = False
-    for k in integrations.KEYS:
-        v = getattr(req, k)
-        if v is None:
-            continue
-        v = v.strip()
-        if k.endswith("_url") and v and not v.startswith(("http://", "https://")):
-            raise HTTPException(400, "地址要以 http:// 或 https:// 开头，例如 http://192.168.1.2:9090")
-        _put(db, k, v)
-        changed = True
+    for key, value in changes.items():
+        _put(db, key, value)
+    changed = bool(changes)
     if req.integrations_site is not None:
         slug = req.integrations_site.strip() or DEFAULT_SITE
         if db.get(Site, slug) is None:
@@ -541,10 +595,7 @@ def system(db: Session = Depends(get_db)):
         "match": dict(st["match"]),
         "router": poller.status(),
         "ros_check": poller.check(),
-        "singbox": integrations.singbox.status(),
-        "mosdns": integrations.mosdns.status(),
-        "adguard": integrations.adguard.status(),
-        "localdns": integrations.localdns.status(),
+        **{name: p.status() for name, p in integrations.pollers().items()},
         "local": local_status(),
         "asn": asndb.status(),
         "proxied_skipped": st["proxied_skipped"], "dns_mosdns": st["dns_mosdns"],
@@ -664,11 +715,12 @@ _test_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="source-test")
 def integrations_test():
     """并行等待当前配置的轮询，超时后仍由后台完成。"""
     deadline = time.monotonic() + _TEST_TIMEOUT
-    sources = {"singbox": integrations.singbox, "mosdns": integrations.mosdns,
-               "adguard": integrations.adguard, "localdns": integrations.localdns}
+    sources = integrations.pollers()
     jobs = {}
 
     def start(p):
+        if not p.enabled:
+            return
         job = p.poll(executor=_test_pool)
         if job is not None:
             jobs[job] = p

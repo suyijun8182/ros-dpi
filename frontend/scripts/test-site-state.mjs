@@ -121,7 +121,7 @@ assert.notEqual(dashboardTitle.value, 'old')
 Object.assign(env, { location: { hostname: 'localhost' }, isAdmin: ref(false) })
 route.query = {}
 const settings = run('views/Settings.vue', 'sys, badge, sourceStates, sourceColors')
-for (const key of ['singbox', 'adguard', 'mosdns', 'localdns']) {
+for (const key of ['singbox', 'adguard', 'mosdns', 'localdns', 'oxidns', 'smartdns', 'technitium']) {
   settings.sys.value = { [key]: { enabled: true, ok: false, last: 0, error: '' } }
   assert.equal(settings.badge.value.sources, false, key)
   assert.equal(settings.sourceStates.value[key], 'checking')

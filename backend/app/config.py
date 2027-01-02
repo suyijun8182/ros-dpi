@@ -48,6 +48,15 @@ class Settings(BaseSettings):
     adguard_url: str = ""        # 自有 DNS 服务器 AdGuard Home 的地址，如 http://192.168.9.2:3000（双层 NAT 时爱快下游的 DNS）
     adguard_username: str = ""   # AdGuard Home 登录用户名；和密码都留空表示免认证（只在内网监听时）
     adguard_password: str = ""
+    log_sources: str | None = None  # 未指定时按地址自动启用，空字符串表示全部停用
+    oxidns_url: str = ""
+    oxidns_username: str = ""
+    oxidns_password: str = ""
+    smartdns_url: str = ""
+    smartdns_username: str = ""
+    smartdns_password: str = ""
+    technitium_url: str = ""
+    technitium_token: str = ""
     share_enabled: bool = True   # 共享识别库总开关（debug16 第 3 条，默认打开）：关掉后不心跳、不上报、不拉取
     # 社区共享库（debug16→debug22 重做）：项目自带的社区主站，不依赖第三方存储
     share_hub_url: str = "http://198.55.109.62:8080"   # 社区主站地址；自建私有社区时改成自己的主站

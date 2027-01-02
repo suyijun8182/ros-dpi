@@ -12,7 +12,7 @@ app 标记同步改掉（保证重复执行幂等）。host_domain_day 只覆盖
 - 新结果是笼统分类（HTTPS / 国内网站 / 未识别…）的不搬，免得把实时认出的应用改回笼统分类；
 - 原来就是笼统分类的，认出具体应用就搬；
 - 原来已是具体应用的，只有域名规则直接命中另一个应用时才改（例如识别库把某域名改归了别的应用）。
-纯 IP 的历史行用 dns_cache 反查域名（嗅探 / MosDNS / AdGuard Home 积累的映射）再按上面的规则判断。
+纯 IP 的历史行用 dns_cache 反查域名（嗅探 / 外部 DNS 日志积累的映射）再按上面的规则判断。
 
 自动重算（auto_reclassify）：fingerprint() 覆盖各层库的版本 / 规模和日期，识别库变了或过了零点才执行；
 识别规则页的手动「重算历史分类」直接调 reclassify()。
@@ -74,7 +74,7 @@ def reclassify(engine, db, before: int | None = None, attempts: int = 3, since: 
 
 
 def _dns_domain_map(db) -> dict[str, str]:
-    """未过期的 IP→域名映射（嗅探 / MosDNS / AdGuard Home 积累的），给纯 IP 的历史行反查域名"""
+    """未过期的 IP→域名映射（嗅探 / 外部 DNS 日志积累的），给纯 IP 的历史行反查域名"""
     now = int(time.time())
     rows = db.execute(select(DnsCache.ip, DnsCache.name).where(DnsCache.expires > now)
                       .execution_options(yield_per=SCAN_BATCH))

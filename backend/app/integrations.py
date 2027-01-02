@@ -1,4 +1,4 @@
-"""外部数据源（可选）：旁路代理 sing-box 的 Clash API、内网 DNS MosDNS 的审计日志、自有 DNS 服务器 AdGuard Home 的查询日志。
+"""外部数据源（可选）：旁路代理的 Clash API 和内网 DNS 查询日志。
 
 为什么需要：
 - 终端走旁路代理时，代理回给终端的下载流量常常走二层直达、不经过路由器；路由器只看到代理自己连服务器的加密隧道，
@@ -15,6 +15,7 @@ import threading
 import time
 from concurrent.futures import Future
 from copy import copy
+from datetime import datetime, timezone
 from functools import lru_cache, wraps
 from urllib.parse import urlparse
 
@@ -22,8 +23,11 @@ import httpx
 
 from app.config import get_settings
 
-KEYS = ("singbox_url", "singbox_secret", "proxy_ips", "mosdns_url", "adguard_url", "adguard_username",
-        "adguard_password", "localdns_url")
+SOURCES = ("singbox", "mosdns", "oxidns", "smartdns", "localdns", "adguard", "technitium")
+SECRETS = {"singbox": "singbox_secret", "adguard": "adguard_password", "oxidns": "oxidns_password",
+           "smartdns": "smartdns_password", "technitium": "technitium_token"}
+KEYS = ("log_sources", "proxy_ips", *(name + "_url" for name in SOURCES),
+        "adguard_username", "oxidns_username", "smartdns_username", *SECRETS.values())
 
 
 @lru_cache(maxsize=1)
@@ -34,32 +38,46 @@ def _poll_ssl_context():
 
 def _no_userinfo(url: str) -> str:
     """状态接口里的地址去掉 user:pass@（/api/system 只读用户也能看）"""
-    import re
-    return re.sub(r"://[^/@]*@", "://", url or "")
+    return re.sub(r"://[^/]*@", "://", (url or "").split("?")[0].split("#")[0])
+
 
 def effective(db_values: dict) -> dict:
     """网页填写的值优先，其次环境变量"""
     s = get_settings()
-    return {k: (db_values.get(k) if db_values.get(k) is not None else getattr(s, k)) or "" for k in KEYS}
+    cfg = {k: (db_values.get(k) if db_values.get(k) is not None else getattr(s, k, "")) or ""
+           for k in KEYS if k != "log_sources"}
+    selected = db_values.get("log_sources")
+    if selected is None:
+        selected = getattr(s, "log_sources", None)
+    if selected is None:
+        cfg["log_sources"] = [k for k in SOURCES if cfg[k + "_url"].strip()]
+    else:
+        names = {v.strip() for v in selected.split(",")}
+        cfg["log_sources"] = [k for k in SOURCES if k in names]
+    return cfg
 
 
-class _ApiNotFound(Exception):
+class _SourceError(Exception):
     """消息直接显示给用户"""
 
 
+class _ApiNotFound(_SourceError):
+    """上游没有这个接口"""
+
+
 def _err(e: Exception) -> str:
-    if isinstance(e, _ApiNotFound):
+    if isinstance(e, _SourceError):
         return str(e)
     if isinstance(e, httpx.HTTPStatusError):
         code = e.response.status_code
         if code == 401:
-            return "认证失败（401）：检查密钥（Clash API 的 secret）"
+            return "认证失败（401）：请检查账号、密码或密钥"
         return f"HTTP {code}：{e.request.url.path}"
     if isinstance(e, httpx.ConnectError):
         return "连不上：检查地址和端口，以及对方是否允许本机访问"
     if isinstance(e, httpx.TimeoutException):
         return "连接超时"
-    return f"{type(e).__name__}: {str(e)[:160]}"
+    return f"请求失败（{type(e).__name__}）"
 
 
 _config_lock = threading.RLock()
@@ -552,12 +570,366 @@ class AdguardPoller(_Poller):
                 "last": self.last, "answers": self.answers}
 
 
+class _DnsPoller(_Poller):
+    PAGE = 500
+    BAD_RECORD = (KeyError, IndexError, AttributeError, TypeError, ValueError, OverflowError)
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.url = self.username = self.password = self.error = ""
+        self.ok = False
+        self.last = self.answers = 0
+        self._reset()
+
+    @property
+    def enabled(self):
+        return bool(self.url)
+
+    def status(self):
+        return {"enabled": self.enabled, "url": _no_userinfo(self.url), "ok": self.ok, "error": self.error,
+                "last": self.last, "answers": self.answers}
+
+    def _reset(self):
+        self._mark = None
+
+    @_locked
+    def configure(self, url, username="", password=""):
+        cfg = (url.strip().rstrip("/"), username.strip(), password)
+        if cfg != (self.url, self.username, self.password):
+            self._reset()
+            self._generation += 1
+            self.url, self.username, self.password = cfg
+            self.ok, self.error, self.last, self.answers = False, "", 0, 0
+
+    def _answer(self, client, name, records):
+        # 三种日志都可能混有拦截应答、非地址记录和坏行。
+        client = str(ipaddress.ip_address(client.strip()))
+        name = name.strip().lower().rstrip(".")
+        if not name or len(name) > 253:
+            return
+        ips, cnames = [], []
+        for typ, raw, ttl in records:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            value = raw.strip().rstrip(".")
+            if typ == "CNAME":
+                cnames.append(value.lower())
+            elif typ in ("A", "AAAA", "IP"):
+                try:
+                    ip = ipaddress.ip_address(value)
+                    if not ip.is_unspecified and not ip.is_loopback:
+                        ips.append((str(ip), int(ttl or 0)))
+                except (ValueError, TypeError, OverflowError):
+                    continue
+        if ips:
+            self.engine.add_dns_answer(client, name, ips, cnames, source=self.source)
+            self.answers += 1
+
+
+class OxiDnsPoller(_DnsPoller):
+    source = "oxidns"
+    OVERLAP = 10_000   # created_at_ms 是查询开始时间，慢查询会晚于后来的快查询落库：每轮往回多取 10 秒再去重
+
+    def _reset(self):
+        self._mark = None
+        self._seen = set()
+
+    def _fetch(self):
+        base = self.url.split("?")[0].rstrip("/")
+        if not re.search(r"/api/plugins/[^/]+(?:/records)?$", base):
+            base += "/api/plugins/query_recorder/records"
+        elif not base.endswith("/records") or base.endswith("/plugins/records"):
+            base += "/records"
+        auth = (self.username, self.password) if self.username or self.password else None
+        params = {"limit": self.PAGE, "since_ms": max(0, self._mark[0] - self.OVERLAP) if self._mark else 0}
+        entries = {}
+        for _ in range(4):
+            r = httpx.get(base, params=params.copy(), auth=auth, timeout=8, verify=_poll_ssl_context())
+            if r.status_code == 404:
+                raise _ApiNotFound("404：请在 OxiDNS 启用 query_recorder 插件，标签不同请填写完整的 /api/plugins/<tag>/records 地址")
+            r.raise_for_status()
+            data = r.json()
+            if data.get("ok") is False or not isinstance(data.get("records"), list):
+                raise _SourceError("OxiDNS 查询失败，请检查插件地址")
+            if not data["records"] and not entries and params["since_ms"]:
+                # 重启或时钟回拨后时间过滤可能一直为空，重新探测最新记录。
+                params["since_ms"] = 0
+                continue
+            for x in data["records"]:
+                try:
+                    mark = (int(x["created_at_ms"]), int(x["id"]))
+                    if 0 <= mark[0] < 2**63 and mark[1] >= 0:
+                        entries[mark] = x
+                except self.BAD_RECORD:
+                    continue
+            cursor = data.get("next_cursor")
+            if not cursor or cursor == params.get("cursor"):
+                break
+            params["cursor"] = cursor
+        return entries
+
+    def _consume(self, entries):
+        for mark, x in sorted(entries.items()):
+            if mark in self._seen:
+                continue
+            if not x.get("has_response") or x.get("error") or x.get("rcode") != "NoError":
+                continue
+            try:
+                self._answer(x["client_ip"], x["questions_json"][0]["name"], (
+                    (a["rr_type"], a.get("payload_text") or (a.get("payload") or {}).get("ip"), a.get("ttl"))
+                    for a in x["answers_json"] if isinstance(a, dict)))
+            except self.BAD_RECORD:
+                continue
+        self._mark, self._seen = max(entries, default=None), set(entries)
+        self.ok, self.error, self.last = True, "", int(time.time())
+
+
+class TechnitiumPoller(_DnsPoller):
+    source = "technitium"
+    OVERLAP = 30
+
+    def _reset(self):
+        self._logger = None
+        self._path = "/api/logs/query"
+        self._form = False
+        self._mark = 0
+        self._seen = set()
+
+    def configure(self, url, token):
+        super().configure(url, "", token.strip())
+
+    def _api_request(self, path, params):
+        if not self.password:
+            raise _SourceError("请填写 Technitium DNS 的 API token")
+        url = self.url + path
+        # 旧版支持表单参数，禁止将令牌拼进 URL 或回显服务端错误内容。
+        if not self._form:
+            r = httpx.get(url, headers={"Authorization": "Bearer " + self.password}, params=params,
+                          timeout=8, verify=_poll_ssl_context())
+            if r.status_code == 200 and r.json().get("status") == "invalid-token" and path == "/api/apps/list":
+                self._form = True
+        if self._form:
+            r = httpx.post(url, data={**params, "token": self.password}, timeout=8, verify=_poll_ssl_context())
+        if r.status_code == 404:
+            raise _ApiNotFound("404：请检查 Technitium DNS 地址及 Query Logs (Sqlite) 应用")
+        r.raise_for_status()
+        data = r.json()
+        if data.get("status") == "invalid-token":
+            raise _SourceError("Technitium DNS 认证失败，请检查 API token 是否有效")
+        if data.get("status") != "ok":
+            raise _SourceError("Technitium DNS 查询失败，请检查应用及日志查看权限")
+        return data["response"]
+
+    def _discover(self):
+        for app in self._api_request("/api/apps/list", {}).get("apps", []):
+            for item in app.get("dnsApps", []):
+                if item.get("isQueryLogger") and app.get("name") and item.get("classPath"):
+                    return {"name": app["name"], "classPath": item["classPath"]}
+        raise _SourceError("请在 Technitium DNS 安装 Query Logs (Sqlite) 应用")
+
+    def _query(self, params):
+        try:
+            return self._api_request(self._path, params)
+        except _ApiNotFound:
+            if self._path != "/api/logs/query":
+                raise
+        self._path = "/api/queryLogs"
+        return self._api_request(self._path, params)
+
+    def _fetch(self):
+        cached = self._logger is not None
+        logger = self._logger or self._discover()
+        params = {**logger, "descendingOrder": "true", "pageNumber": 1, "entriesPerPage": self.PAGE}
+        if self._mark:
+            params["start"] = datetime.fromtimestamp(self._mark - self.OVERLAP, timezone.utc).isoformat()
+        try:
+            page = self._query(params)
+        except _SourceError:
+            if not cached:
+                raise
+            logger = self._discover()
+            self._path = "/api/logs/query"
+            params.update(logger)
+            page = self._query(params)
+        entries = list(page["entries"])
+        # 首次只取最新一页，后续在重叠窗口内翻页；空窗口时探测日志库重建或时钟回拨。
+        if self._mark and not entries:
+            params.pop("start")
+            entries = self._query(params)["entries"]
+        elif self._mark:
+            for number in range(2, min(8, int(page.get("totalPages", 1))) + 1):
+                entries.extend(self._query({**params, "pageNumber": number})["entries"])
+        return logger, self._path, self._form, entries
+
+    def _consume(self, data):
+        self._logger, self._path, self._form, entries = data
+        latest = 0
+        for x in reversed(entries):
+            try:
+                stamp = datetime.fromisoformat(x["timestamp"].replace("Z", "+00:00"))
+                if not stamp.tzinfo:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                ts = stamp.timestamp()
+                latest = max(ts, latest)
+                if x.get("rcode") != "NoError" or not x.get("answer"):
+                    continue
+                # rowNumber 是当前查询结果的行号，翻页或新增记录时会变化。
+                key = (ts, x["clientIpAddress"], x["qname"], x.get("qtype"), x["answer"])
+                if key in self._seen or ts < self._mark - self.OVERLAP:
+                    continue
+                records = []
+                for part in x["answer"].split(","):
+                    typ, _, value = part.strip().partition(" ")
+                    records.append((typ, value, 0) if value else ("IP", typ, 0))
+                self._answer(x["clientIpAddress"], x["qname"], records)
+                self._seen.add(key)
+            except self.BAD_RECORD:
+                continue
+        if latest > self._mark or latest < self._mark - self.OVERLAP:
+            self._mark = latest
+        self._seen = {k for k in self._seen if self._mark - self.OVERLAP <= k[0] <= self._mark}
+        self.ok, self.error, self.last = True, "", int(time.time())
+
+
+class SmartDnsPoller(_DnsPoller):
+    source = "smartdns"
+    RETRY = 2
+    LOGIN_RETRY = 65
+    _line = re.compile(r"^(?:\[[^\]]+\]\s*)?(\S+) query ([^,]+), type \d+, time \d+ms, speed: [\d.-]+ms, group .*?, result (.*)$")
+    _missing = "404：请安装 smartdns-ui 插件并检查地址"
+
+    def __init__(self, engine):
+        self._thread = None
+        super().__init__(engine)
+        # 工作线程不取全局配置锁，切换站点持锁等待退出时不会死锁。
+        self._stream_lock = threading.Lock()
+
+    def _reset(self):
+        self.stop()
+
+    @_locked
+    def stop(self):
+        if self._thread is not None:
+            with self._stream_lock:
+                self._stop.set()
+            self._thread.join()
+            self._thread = None
+
+    @_locked
+    def poll(self, *, executor=None):
+        if not self.enabled:
+            return
+        if not self._thread or not self._thread.is_alive():
+            self._stop = threading.Event()
+            self._ready = Future()
+            self._thread = threading.Thread(target=self._run_stream, args=(self._generation,),
+                                            name="smartdns-audit", daemon=True)
+            self._thread.start()
+        if executor:
+            return self._ready
+
+    def _login(self):
+        if not self.username or not self.password:
+            raise _SourceError("请填写 SmartDNS 账号和密码")
+        r = httpx.post(self.url + "/api/auth/login", json={"username": self.username, "password": self.password},
+                       timeout=4, verify=_poll_ssl_context())
+        if r.status_code == 404:
+            raise _ApiNotFound(self._missing)
+        if r.status_code in (401, 403, 429):
+            raise _SourceError("SmartDNS 登录失败，请检查账号和密码，稍后自动重试")
+        r.raise_for_status()
+        token = r.json()["token"]
+        if not token:
+            raise _SourceError("SmartDNS 登录失败，未返回令牌")
+        return token
+
+    def _state(self, error=""):
+        self.ok, self.error, self.last = not error, error, int(time.time())
+        if not self._ready.done():
+            self._ready.set_result(True)
+
+    def _run_stream(self, generation):
+        from websockets.exceptions import ConnectionClosed, InvalidStatus
+        from websockets.sync.client import connect
+
+        delay = self.RETRY
+        while not self._stop.is_set():
+            logged_in = False
+            try:
+                token = self._login()
+                logged_in = True
+                if self._stop.is_set():
+                    break
+                uri = "ws" + self.url[4:] + "/api/log/audit/stream"
+                # 固定目标主机和端口，拒绝携带令牌跨站重定向。
+                parts = urlparse(uri)
+                with connect(uri, address=(parts.hostname, parts.port or (443 if parts.scheme == "wss" else 80)),
+                             additional_headers={"Authorization": "Bearer " + token}, proxy=None,
+                             compression=None, max_size=65536, max_queue=4, open_timeout=4, close_timeout=1) as ws:
+                    # 未启用审计时服务端握手后立即发 4003，等首帧或短暂空闲再报告成功。
+                    try:
+                        first = ws.recv(timeout=0.3)
+                    except TimeoutError:
+                        first = None
+                    self._state()
+                    if first is not None:
+                        self._consume_message(first, generation)
+                    while not self._stop.is_set():
+                        try:
+                            message = ws.recv(timeout=1)
+                        except TimeoutError:
+                            delay = self.RETRY
+                            continue
+                        self._consume_message(message, generation)
+                        delay = self.RETRY
+            except ConnectionClosed as ex:
+                if ex.rcvd and ex.rcvd.code == 4003:
+                    self._state("请在 smartdns.conf 设置 audit-enable yes")
+                    delay = self.LOGIN_RETRY
+                else:
+                    self._state("SmartDNS 审计连接断开，稍后自动重连")
+            except InvalidStatus as ex:
+                code = ex.response.status_code
+                self._state(self._missing if code == 404 else f"SmartDNS 审计连接失败（HTTP {code}）")
+            except Exception as ex:  # noqa: BLE001
+                self._state(_err(ex))
+                if not logged_in:
+                    delay = max(delay, self.LOGIN_RETRY)
+            self._stop.wait(delay)
+            delay = min(delay * 2, 300)
+        if not self._ready.done():
+            self._ready.set_result(False)
+
+    def _consume_message(self, message, generation):
+        if not isinstance(message, bytes) or message[:1] != b"\0":
+            return
+        for line in message[1:].decode("utf-8", "replace").splitlines():
+            match = self._line.match(line)
+            if not match:
+                continue
+            client, name, result = match.groups()
+            with self._stream_lock:
+                if generation != self._generation or self._stop.is_set():
+                    return
+                try:
+                    self._answer(client, name, (("IP", ip, 0) for ip in result.split(",")))
+                    self.last = int(time.time())
+                except self.BAD_RECORD:
+                    continue
+
+
 def _make():
     from app.engine import engine
-    return SingboxPoller(engine), MosdnsPoller(engine), AdguardPoller(engine), LocalDnsPoller(engine)
+    return (SingboxPoller(engine), MosdnsPoller(engine), AdguardPoller(engine), LocalDnsPoller(engine),
+            OxiDnsPoller(engine), SmartDnsPoller(engine), TechnitiumPoller(engine))
 
 
-singbox, mosdns, adguard, localdns = _make()
+singbox, mosdns, adguard, localdns, oxidns, smartdns, technitium = _make()
+
+
+def pollers():
+    return {"singbox": singbox, "mosdns": mosdns, "oxidns": oxidns, "smartdns": smartdns,
+            "localdns": localdns, "adguard": adguard, "technitium": technitium}
 
 
 SITE_KEY = "integrations_site"   # 多站点（0.7.0）：外部数据源都接到哪个站点（默认站点）
@@ -572,9 +944,11 @@ def bind(slug: str | None):
     old = singbox.engine
     if old is not e:
         old.set_proxy(set(), False)
-    for p in (singbox, mosdns, adguard, localdns):
+    for p in pollers().values():
         if p.engine is e:
             continue
+        if p is smartdns:
+            p.stop()
         p.engine = e
         p._generation += 1
         p.ok, p.error, p.last = False, "", 0
@@ -592,13 +966,19 @@ def bind(slug: str | None):
 
 @_locked
 def apply(db_values: dict):
-    """按网页 / 环境变量的配置更新四个轮询器和引擎里的旁路代理地址"""
+    """按网页 / 环境变量的配置更新轮询器和引擎里的旁路代理地址"""
     bind(db_values.get(SITE_KEY))
     cfg = effective(db_values)
-    singbox.configure(cfg["singbox_url"], cfg["singbox_secret"])
-    mosdns.configure(cfg["mosdns_url"])
-    adguard.configure(cfg["adguard_url"], cfg["adguard_username"], cfg["adguard_password"])
-    localdns.configure(cfg["localdns_url"])
+
+    def url(key):
+        return cfg[key + "_url"] if key in cfg["log_sources"] else ""
+
+    singbox.configure(url("singbox"), cfg["singbox_secret"])
+    mosdns.configure(url("mosdns"))
+    localdns.configure(url("localdns"))
+    for key, p in (("adguard", adguard), ("oxidns", oxidns), ("smartdns", smartdns)):
+        p.configure(url(key), cfg[key + "_username"], cfg[key + "_password"])
+    technitium.configure(url("technitium"), cfg["technitium_token"])
     ips = {x.strip() for x in cfg["proxy_ips"].replace("\n", ",").split(",") if x.strip()}
     if not ips and singbox.host_ip():
         ips.add(singbox.host_ip())

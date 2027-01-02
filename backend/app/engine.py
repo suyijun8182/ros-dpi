@@ -431,7 +431,7 @@ class Engine:
         srv[1] = now
 
     def add_dns_answer(self, client: str, qname: str, ips: list, cnames: list, source: str = "sniff"):
-        """一条 DNS 应答（来自 TZSP 嗅探或 MosDNS 审计日志）：全网 IP 表 + 终端自己的 (终端, IP) 对应"""
+        """一条 DNS 应答（来自 TZSP 嗅探或外部 DNS 日志）：全网 IP 表 + 终端自己的 (终端, IP) 对应"""
         if self._retired:
             return
         now = int(time.time())
