@@ -8,7 +8,7 @@ import pytest
 _tmp = tempfile.mkdtemp(prefix="rosdpi-mysql-")
 os.environ["DATA_DIR"] = _tmp
 os.environ["DATABASE_URL"] = ""          # 走安装向导
-os.environ["LAN_CIDRS"] = "192.168.88.0/24"
+os.environ["LAN_CIDRS"] = "192.168.88.0/24,2408:8000:1:2::/64"  # 与 tests/conftest.py 一致
 os.environ["IPFIX_PORT"] = "0"
 os.environ["TZSP_PORT"] = "0"
 os.environ["ROS_URL"] = ""
