@@ -21,7 +21,7 @@ from app.capture import capture
 from app.dnsmap import ConnNames, DnsMap
 from app.memory import estimate_cache_bytes, measure_job
 from app.models import DEFAULT_SITE, RequestLog
-from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, FlowMonitor, Host, HostDomainDay,
+from app.models import (AccessLog, AuditEvent, CustomRule, DnsCache, DomainGeo, FlowMonitor, Host, HostDomainDay, HostIPVer,
                         MonitorHour, MonitorPeerDay, OpLog, Setting, TrafficDay, TrafficHour, TrafficIPVer, TrafficMinute,
                         UnmatchedDay)
 
@@ -161,7 +161,7 @@ class Engine:
         self._lan_cache_limit = cache_entry_limit(11)
 
         self._buf: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0, 0])
-        self._ipver = defaultdict(lambda: [0, 0, 0])
+        self._ipver: dict[tuple[str, int], list[int]] = defaultdict(lambda: [0, 0, 0])
         self.monitors = ()
         self.monitor_rate = {}
         self._monitor = {}  # 监控编号 -> [上行, 下行, 流记录数, 最近]
@@ -599,7 +599,7 @@ class Engine:
         ver = _ip_version(remote or host_ip)
         if ver != _ip_version(host_ip) and self.is_fakeip(remote):
             ver = _ip_version(host_ip)
-        for b in (self._buf[(key, app)], self._ipver[ver]):
+        for b in (self._buf[(key, app)], self._ipver[(key, ver)]):
             b[0] += up
             b[1] += down
             b[2] += 1
@@ -919,8 +919,18 @@ class Engine:
 
         # 即使遇到坏数据改为逐段写，也要与总流量在同一个事务中提交。
         hour = timeutil.local_hour(m)
+        totals = defaultdict(lambda: [0, 0, 0])
+        rows = []
+        for (host, ver), (up, down, flows) in p.get("ipver", {}).items():
+            rows.append({"site": site, "ts": hour, "host": host, "ver": ver, "up": up, "down": down, "flows": flows})
+            total = totals[ver]
+            total[0] += up
+            total[1] += down
+            total[2] += flows
+        for chunk in _chunks(rows, 500):
+            upsert_add(db, HostIPVer.__table__, chunk, ["site", "ts", "host", "ver"], ["up", "down", "flows"])
         rows = [{"site": site, "ts": hour, "ver": ver, "up": u, "down": down, "flows": f}
-                for ver, (u, down, f) in p.get("ipver", {}).items()]
+                for ver, (u, down, f) in totals.items()]
         upsert_add(db, TrafficIPVer.__table__, rows, ["site", "ts", "ver"], ["up", "down", "flows"])
 
     @staticmethod
@@ -1149,7 +1159,7 @@ class Engine:
                     self._peers.clear()
                     self._monitor.clear()
                     self._peer_keys.clear()
-                for name in ("_dom", "_ipdest", "_seen", "_unm"):
+                for name in ("_dom", "_ipdest", "_seen", "_unm", "_ipver"):
                     if len(getattr(self, name)) > 200_000:
                         getattr(self, name).clear()
 
@@ -1167,6 +1177,7 @@ class Engine:
                                      (TrafficHour, TrafficHour.ts, r["hour"]),
                                      (TrafficDay, TrafficDay.ts, r["day"]),
                                      (TrafficIPVer, TrafficIPVer.ts, r["day"]),
+                                     (HostIPVer, HostIPVer.ts, min(62, r["day"]) if r["day"] > 0 else 62),
                                      (MonitorHour, MonitorHour.ts, r["day"]),
                                      (MonitorPeerDay, MonitorPeerDay.ts, 31),
                                      (HostDomainDay, HostDomainDay.ts, r["domain"]),
@@ -1281,7 +1292,8 @@ def _purge(db, model, col, days: int):
     if days <= 0:
         return
     cut = int(time.time()) - days * 86400
-    if model in (TrafficMinute, TrafficHour, TrafficDay, HostDomainDay, TrafficIPVer, MonitorHour, MonitorPeerDay):
+    if model in (TrafficMinute, TrafficHour, TrafficDay, HostDomainDay, TrafficIPVer, HostIPVer,
+                 MonitorHour, MonitorPeerDay):
         return _purge_by_site(db, model.__table__, cut)
     pks = list(model.__table__.primary_key.columns)
     while True:

@@ -72,7 +72,8 @@ def test_ipver_proxy_and_trend(eng, monkeypatch, zone):
     assert eng.stats["proxied_skipped"] == 100
     for local, remote in [(L6, "198.18.0.2"), (L6, ""), (L, R6), (L6, "::ffff:203.0.113.4"), (L, "fc00::1")]:
         eng.add_proxy_conn(local, 50000, "example.org", remote, 443, "tcp", 10, 20, now)
-    assert eng._ipver == {4: [20, 40, 2], 6: [30, 60, 3]}
+    assert eng._ipver == {(f"IP:{L6}", 6): [20, 40, 2], (f"IP:{L6}", 4): [10, 20, 1],
+                          (f"IP:{L}", 6): [10, 20, 1], (f"IP:{L}", 4): [10, 20, 1]}
     eng.flush(now + 1)
     with database.session() as db:
         set_site(db, "m1")

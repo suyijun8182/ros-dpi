@@ -96,6 +96,7 @@ export default {
   },
   hosts: {
     title: 'Hosts', count: '{n} hosts, {m} online', search: 'Search name / IP / MAC', topApp: 'Top app today',
+    ipv6Hint: 'Today’s IPv6 traffic and its share of traffic with a known IP version',
     lastSeen: 'Last seen', ip: 'IP address', mac: 'MAC address', hostname: 'Hostname', alias: 'Alias',
     aliasPlaceholder: 'Give this device a name', rename: 'Rename',
     tab: { online: 'Online', all: 'All hosts', dhcp: 'DHCP leases', names: 'Names' },

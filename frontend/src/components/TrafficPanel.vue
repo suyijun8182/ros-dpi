@@ -26,7 +26,10 @@
         <div v-if="onlineNow != null"><dt>{{ t('traffic.onlineNow') }}:</dt><dd class="num">{{ onlineNow }}</dd></div>
         <div><dt>{{ t('traffic.onlinePeak') }}:</dt><dd class="num">{{ onlinePeak }}</dd></div>
       </dl>
-      <IpVersionStats v-if="tab === 'history' && ipver" :ipver="ipver" />
+      <template v-if="tab === 'history' && ipver">
+        <IpVersionStats :ipver="ipver" />
+        <div v-if="unsplit > total.total * 0.01" class="note faint">{{ t('overview.unsplit', { size: bytes(unsplit) }) }}</div>
+      </template>
       <div class="note faint" v-if="tab === 'live' && rt">{{ rt.source === 'wan' ? t('traffic.fromWan', { name: rt.interface }) : t('traffic.fromFlow') }}</div>
       <Chart :option="opt" :height="height" />
     </div>
@@ -62,7 +65,8 @@ const tab = ref(props.realtime ? 'live' : 'history')
 
 const hasGroups = computed(() => !!props.groups?.series.length)
 const hasVersions = computed(() => !!(props.ipver && props.ipverTrend))
-// 主机等页面没有版本拆分，只在当前组件回退，保留概览页的偏好。
+const unsplit = computed(() => props.ipver ? props.total.total - props.ipver.v4.total - props.ipver.v6.total : 0)
+// 人员、应用页没有版本拆分，只在当前组件回退，保留用户的偏好。
 const mode = computed({
   get: () => {
     if (ui.trendMode === 'ipver' && hasVersions.value) return 'ipver'

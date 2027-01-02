@@ -30,6 +30,7 @@
               <th class="r sort m-hide" :aria-sort="ariaSort('conns')" :title="t('hosts.connsHint')"><button type="button" class="th-b" @click="sortBy('conns')">{{ t('hosts.conns') }} {{ arrow('conns') }}</button></th>
               <th class="r sort" :aria-sort="ariaSort('rate')"><button type="button" class="th-b" @click="sortBy('rate')">{{ t('common.rate') }} {{ arrow('rate') }}</button></th>
               <th class="r sort" :aria-sort="ariaSort('today')"><button type="button" class="th-b" @click="sortBy('today')">{{ t('range.today') }} {{ arrow('today') }}</button></th>
+              <th class="r sort m-hide" :aria-sort="ariaSort('ipv6')" :title="t('hosts.ipv6Hint')"><button type="button" class="th-b" @click="sortBy('ipv6')">IPv6 {{ arrow('ipv6') }}</button></th>
               <th class="r sort m-hide" :aria-sort="ariaSort('week')"><button type="button" class="th-b" @click="sortBy('week')">{{ t('range.week') }} {{ arrow('week') }}</button></th>
               <th class="r sort m-hide" :aria-sort="ariaSort('month')"><button type="button" class="th-b" @click="sortBy('month')">{{ t('range.month') }} {{ arrow('month') }}</button></th>
               <th class="m-hide">{{ t('hosts.topApp') }}</th>
@@ -51,6 +52,13 @@
               <td class="r num m-hide">{{ h.conns || 0 }}</td>
               <td class="r num small"><span class="up">↑{{ rate(h.rate_up) }}</span><br /><span class="down">↓{{ rate(h.rate_down) }}</span></td>
               <td class="r num">{{ bytes(h.today.total) }}<span class="mini"><i :style="{ width: (h.today.total / maxToday * 100) + '%' }" /></span></td>
+              <td class="r num m-hide">
+                <template v-if="h.today_ipver">
+                  {{ bytes(h.today_ipver.v6) }}
+                  <div class="small faint">{{ pct(h.today_ipver.v6 / (h.today_ipver.v4 + h.today_ipver.v6 || 1)) }}</div>
+                </template>
+                <template v-else>-</template>
+              </td>
               <td class="r num m-hide">{{ bytes(h.week.total) }}</td>
               <td class="r num m-hide">{{ bytes(h.month.total) }}</td>
               <td class="m-hide"><span v-if="h.top_app" class="tag"><span class="chip" :style="{ background: catColor(h.top_app.category) }" />{{ appName(h.top_app) }}</span></td>
@@ -149,7 +157,7 @@ import { useRoute, useRouter } from 'vue-router'
 import http, { enc, isAdmin, getFresh } from '../api.js'
 import Icon from '../components/Icon.vue'
 import { duration, exportCsv } from '../csv.js'
-import { ago, appName, bytes, catColor, rate } from '../format.js'
+import { ago, appName, bytes, catColor, pct, rate } from '../format.js'
 import { usePoll } from '../poll.js'
 
 const TABS = ['online', 'all', 'dhcp', 'names']
@@ -175,7 +183,8 @@ const maxToday = computed(() => Math.max(1, ...rows.value.map(h => h.today.total
 const ipNum = ip => (ip || '').split('.').reduce((s, x) => s * 256 + (+x || 0), 0)
 const keyFn = {
   name: h => (h.name || '').toLowerCase(), ip: h => ipNum(h.ip), rate: h => h.rate_up + h.rate_down,
-  today: h => h.today.total, week: h => h.week.total, month: h => h.month.total, last: h => h.last_seen || 0,
+  today: h => h.today.total, ipv6: h => h.today_ipver?.v6 ?? -1,
+  week: h => h.week.total, month: h => h.month.total, last: h => h.last_seen || 0,
   uptime: h => (h.online_since ? now.value - h.online_since : -1), conns: h => h.conns || 0,
 }
 const match = (s, ...vals) => !s || vals.some(v => v && String(v).toLowerCase().includes(s))
@@ -202,7 +211,10 @@ function exportHosts() {
     { label: t('hosts.uptime') + ' (s)', value: h => (h.online_since ? Math.round(now.value - h.online_since) : '') },
     { label: t('hosts.conns'), value: h => h.conns || 0 },
     { label: t('common.up') + ' bps', value: h => Math.round(h.rate_up * 8) }, { label: t('common.down') + ' bps', value: h => Math.round(h.rate_down * 8) },
-    { label: t('range.today') + ' (B)', value: h => h.today.total }, { label: t('range.week') + ' (B)', value: h => h.week.total },
+    { label: t('range.today') + ' (B)', value: h => h.today.total },
+    { label: t('range.today') + ' IPv4 (B)', value: h => h.today_ipver?.v4 },
+    { label: t('range.today') + ' IPv6 (B)', value: h => h.today_ipver?.v6 },
+    { label: t('range.week') + ' (B)', value: h => h.week.total },
     { label: t('range.month') + ' (B)', value: h => h.month.total }, { label: t('hosts.topApp'), value: h => (h.top_app ? appName(h.top_app) : '') },
     { label: t('hosts.lastSeen'), value: h => (h.last_seen ? new Date(h.last_seen * 1000).toLocaleString() : '') },
   ], shown.value)

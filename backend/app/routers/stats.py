@@ -93,9 +93,12 @@ def hosts(db: Session = Depends(get_db)):
 
 def _hosts(db):
     rows = stats.all_hosts(db)
-    top = stats.top_app_per_host(db, *_bounds("today"))
+    start, end = _bounds("today")
+    top = stats.top_app_per_host(db, start, end)
+    versions = stats.ipver_per_host(db, start, end)
     for r in rows:
         r["top_app"] = top.get(r["key"])
+        r["today_ipver"] = versions.get(r["key"])
     return rows
 
 
@@ -118,6 +121,8 @@ def _host_detail(key, range, db, ctx):
         **meta,
         "totals": stats.totals3(db, host=key),
         "range_total": stats.total(db, start, end, host=key),
+        "ipver": stats.ipver(db, start, end, host=key),
+        "ipver_trend": stats.ipver_trend(db, _trend_gran(range), start, end, host=key),
         "apps": apps,
         "categories": cats,
         "groups": stats.top_groups(cats),

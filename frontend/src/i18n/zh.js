@@ -96,6 +96,7 @@ export default {
   },
   hosts: {
     title: '主机监控', count: '共 {n} 台终端，在线 {m} 台', search: '搜索名称 / IP / MAC', topApp: '今日主要应用',
+    ipv6Hint: '今日 IPv6 流量，以及占已区分流量的比例',
     lastSeen: '最后活跃', ip: 'IP 地址', mac: 'MAC 地址', hostname: '主机名', alias: '备注名',
     aliasPlaceholder: '给这台设备起个名字', rename: '重命名',
     tab: { online: '在线终端', all: '全部终端', dhcp: 'DHCP 租约', names: '命名管理' },

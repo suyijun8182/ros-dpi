@@ -8,7 +8,7 @@ from sqlalchemy import distinct, func, literal_column, or_, select
 from app import hostnames, timeutil
 from app.classify import GENERIC_APPS, UNIDENTIFIED_CATEGORIES
 from app.engine import ONLINE_SECONDS, engine
-from app.models import Host, HostDomainDay, TrafficDay, TrafficHour, TrafficIPVer, TrafficMinute, UnmatchedDay
+from app.models import Host, HostDomainDay, HostIPVer, TrafficDay, TrafficHour, TrafficIPVer, TrafficMinute, UnmatchedDay
 from app.scoping import site_of
 # 多站点（0.7.0）：这里的查询都靠会话的站点自动过滤（scoping.py）；实时速率等内存状态取会话站点的 Engine
 
@@ -172,13 +172,23 @@ def trend(db, gran: str, start, end, host=None, app=None) -> list[dict]:
             for ts in _buckets(gran, start, end)]
 
 
-def ipver(db, start, end) -> dict:
-    t = TrafficIPVer
+def ipver(db, start, end, host=None) -> dict:
+    t = HostIPVer if host else TrafficIPVer
     out = {k: {"up": 0, "down": 0, "total": 0} for k in ("v4", "v6")}
-    out["since"] = db.scalar(select(func.min(t.ts)))
-    q = _where(select(t.ver, func.sum(t.up), func.sum(t.down)), t, start, end).group_by(t.ver)
+    if not host:
+        out["since"] = db.scalar(select(func.min(t.ts)))
+    q = _where(select(t.ver, func.sum(t.up), func.sum(t.down)), t, start, end, host).group_by(t.ver)
     for ver, up, down in db.execute(q):
         out[f"v{ver}"] = {"up": int(up), "down": int(down), "total": int(up) + int(down)}
+    return out
+
+
+def ipver_per_host(db, start, end) -> dict[str, dict]:
+    t = HostIPVer
+    q = _where(select(t.host, t.ver, func.sum(t.up) + func.sum(t.down)), t, start, end).group_by(t.host, t.ver)
+    out = {}
+    for host, ver, total in db.execute(q):
+        out.setdefault(host, {"v4": 0, "v6": 0})[f"v{ver}"] = int(total)
     return out
 
 
@@ -193,10 +203,10 @@ def hourly_trend(rows, gran, start, end) -> list[dict]:
     return [{"ts": ts, "up": data[ts][0], "down": data[ts][1]} for ts in _buckets(gran, start, end)]
 
 
-def ipver_trend(db, gran, start, end) -> dict:
-    t = TrafficIPVer
+def ipver_trend(db, gran, start, end, host=None) -> dict:
+    t = HostIPVer if host else TrafficIPVer
     rows = defaultdict(list)
-    for ver, ts, up, down in db.execute(_where(select(t.ver, t.ts, t.up, t.down), t, start, end)):
+    for ver, ts, up, down in db.execute(_where(select(t.ver, t.ts, t.up, t.down), t, start, end, host)):
         rows[ver].append((ts, up, down))
     out = {"ts": _buckets(gran, start, end), "gran": gran}
     for ver in (4, 6):

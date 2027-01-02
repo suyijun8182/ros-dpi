@@ -65,7 +65,7 @@
                                             @pick="p => (openGroup = p.group)" /></div>
         </div>
         <TrafficPanel :total="d.range_total" :live="{ up: d.rate_up, down: d.rate_down }" :points="d.trend" :groups="d.trend_groups"
-                      :gran="gran" height="254px" />
+                      :ipver="d.ipver" :ipver-trend="d.ipver_trend" :gran="gran" height="254px" />
       </div>
 
       <div class="grid g2-wide mt">

@@ -58,6 +58,18 @@ class TrafficIPVer(Base):
     flows = Column(Integer, nullable=False, default=0)
 
 
+class HostIPVer(Base):
+    __tablename__ = "host_ipver_hour"
+    site = _site_pk()
+    ts = Column(BigInteger, primary_key=True, autoincrement=False)
+    host = Column(String(64), primary_key=True)
+    ver = Column(Integer, primary_key=True, autoincrement=False)
+    up = Column(BigInteger, nullable=False, default=0)
+    down = Column(BigInteger, nullable=False, default=0)
+    flows = Column(Integer, nullable=False, default=0)
+    __table_args__ = (Index("ix_host_ipver_host_ts", "host", "ts"),)
+
+
 class FlowMonitor(Base):
     __tablename__ = "flow_monitors"
     id = Column(Integer, primary_key=True, autoincrement=True)
